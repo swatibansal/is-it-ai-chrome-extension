@@ -1,4 +1,4 @@
-# Content Evidence
+# AI Content Tagger
 
 A local-first Chrome (Manifest V3) extension that shows **where evidence of AI use comes from and what it applies to**. It never scores content, never guesses percentages, and never sends page text or files anywhere.
 
@@ -15,15 +15,17 @@ Every result is a card with:
 
 1. Open `chrome://extensions` and turn on **Developer mode**.
 2. Click **Load unpacked** and choose the `extension/` folder.
-3. Pin **Content Evidence** from the puzzle-piece menu.
+3. Pin **AI Content Tagger** from the puzzle-piece menu.
 
-Permissions: `activeTab` and `scripting` only. The page is read only when you click **Check this page**, and only in the tab you clicked from.
+Permissions: `activeTab` and `scripting`, plus an optional `youtube.com` host permission for the Link tab. The page is read only after you click the toolbar icon, and only in the tab you clicked from. A tiny background worker clears the toolbar badge when a tab navigates.
 
 ## How to use
 
+The popup opens with a short **How to use** panel on first run (reopen it any time from the **?** button or the footer link). It also runs the page check by itself as soon as you click the toolbar icon on a checkable page, shows a one-line summary with a **Copy summary** button, and leaves a badge on the toolbar icon: **AI** when a disclosure or AI label was found, **SIG** when a signed image was found, **!** when credentials are invalid, and a dot when nothing was found. The badge clears when the tab navigates.
+
 Three tabs, one question each. Try these real examples; they are the same ones `npm run test:live` checks every run.
 
-**This page.** Open a video or article, click the toolbar icon, then **Check this page**.
+**This page.** Open a video or article and click the toolbar icon. The check runs on its own; **Check again** re-runs it.
 
 - `https://www.youtube.com/shorts/KoOY36Glshc` shows a *Platform disclosure* card: **YouTube label: Made with AI**, quoting YouTube's "Sounds or visuals were altered or fully generated", scoped to the whole Short, with a button to YouTube's explanation. The label is hidden inside the Short's description sheet, so the extension finds what the page itself does not show.
 - `https://www.youtube.com/watch?v=ODyROOW1dCo` (Google's Veo 3 launch video) shows **YouTube label: Auto-dubbed**, scoped to dubbed audio tracks only. Despite being Veo output it carries no "Made with AI" label, and the card says exactly that and nothing more.
@@ -128,6 +130,8 @@ Run on 2026-12-08 in Playwright Chromium 131.0.6778.33 with `npm test` (7 unit, 
 | c2pa-rs `C.jpg` / `E-sig-CA.jpg` / `no_manifest.jpg` | Valid signature with recorded actions / Invalid / No Content Credentials |
 | PNG without credentials | Unknown: Not found (“No Content Credentials embedded”) |
 | Text file as image | Could not check (“Unrecognised image format”) |
+| First-run How to use, dismissal remembered, reopen from header and footer | Pass |
+| Auto-run on popup open, summary line, Copy summary, toolbar badge “AI” | Pass; restricted tabs leave the manual button |
 | Keyboard tab navigation, remembered tab, dark mode | Pass; screenshots in `tests/screenshots/` |
 
 ### Real-world checks (2026-12-08, live sites in Chromium)

@@ -1,4 +1,4 @@
-# Content Evidence
+# AI Content Tagger
 
 Local-first Chrome Manifest V3 extension that shows where evidence of AI use comes from and what it applies to. Plain JavaScript, no build step, minimal permissions (`activeTab`, `scripting`).
 
@@ -7,6 +7,12 @@ Local-first Chrome Manifest V3 extension that shows where evidence of AI use com
 - `extension/` is the unpacked extension. `lib.js` holds pure logic shared with tests; `inspect.js` is injected after `lib.js` into the active tab and must stay self-contained apart from `self.ContentEvidence`; `popup.js` only wires UI and maps results to evidence cards.
 - `tests/unit.test.js` covers `lib.js`. `tests/e2e.test.js` drives the real popup in Chromium through `tests/harness.js`. Fixtures live in `tests/fixtures/`; screenshots are the Chrome test record.
 - `tools/make_icons.py` regenerates icons. `build.py` and `content-evidence/` are the superseded first prototype and can be deleted.
+
+## UX conventions
+
+- The page check auto-runs when the popup opens on a checkable tab (the toolbar click is the `activeTab` gesture); the button then reads “Check again”. Restricted tabs never auto-run.
+- Every page check ends with `showSummary` and `setBadge`; `background.js` clears the badge on navigation. Keep badge text to AI / SIG / ! / ·.
+- The in-popup How to use panel (`#howto`) is the single place for label explanations; card actions link to it rather than to external pages.
 
 ## Working rules
 

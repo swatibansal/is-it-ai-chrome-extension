@@ -1,12 +1,12 @@
 # Chrome Web Store listing
 
-**Name:** Content Evidence
+**Name:** AI Content Tagger
 
 **Summary (132 chars max):** See where evidence of AI use comes from: bylines, publisher and YouTube disclosures, and Content Credentials. No scores, no uploads.
 
 **Description:**
 
-Content Evidence shows what a page, video or image actually says about how it was made, and where that statement comes from.
+AI Content Tagger shows what a page, video or image actually says about how it was made, and where that statement comes from.
 
 - Articles: the publisher's byline and author profile, any explicit AI-use disclosure, publisher AI badges, and whether article images carry Content Credentials (C2PA).
 - YouTube: the uploader's "How this was made" disclosure, in any language, with its scope, from the current tab or from a pasted link.
@@ -14,7 +14,7 @@ Content Evidence shows what a page, video or image actually says about how it wa
 
 Every result is labelled Signed provenance, Platform disclosure, Attribution or Unknown, with a source link and the scope it applies to. The extension never scores content or guesses percentages: a missing disclosure is reported as missing, not as proof of anything.
 
-Everything runs locally. The page is read only when you click the button, and nothing is sent to a server.
+Everything runs locally. The page is read only when you click the toolbar icon, and nothing is sent to a server. A badge on the icon tells you at a glance whether a disclosure, a signed image, or invalid credentials were found.
 
 **Category:** Productivity. **Language:** English.
 

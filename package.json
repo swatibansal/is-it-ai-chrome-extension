@@ -1,6 +1,6 @@
 {
-  "name": "content-evidence",
-  "version": "0.2.0",
+  "name": "ai-content-tagger",
+  "version": "0.5.0",
   "directories": {
     "test": "tests"
   },
@@ -10,7 +10,7 @@
     "test:e2e": "node --test tests/e2e.test.js",
     "test:e2e:headed": "HEADED=1 node --test tests/e2e.test.js",
     "icons": "python3 tools/make_icons.py",
-    "zip": "cd extension && zip -r ../content-evidence-$npm_package_version.zip . -x '.*' && cd ..",
+    "zip": "cd extension && zip -r ../ai-content-tagger-$npm_package_version.zip . -x '.*' && cd ..",
     "test:live": "LIVE=1 node --test tests/live.test.js",
     "build:c2pa": "node tools/build-c2pa.mjs"
   },

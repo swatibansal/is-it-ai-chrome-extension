@@ -121,6 +121,7 @@
         card.statusText = "Weak";
         card.detail = `From the ${r.author.via}. This is ${r.author.weak}, so it does not identify who wrote the text.`;
       }
+      card.actions = [{ label: "Why a byline isn't proof", onClick: () => showHelp(true, "#labels-help") }];
       cards.push(card);
     } else {
       cards.push(authorshipUnknownCard(`No byline, author link, or article metadata was found in the ${r.scopeName}.`));
@@ -223,8 +224,63 @@
       sourceUrl: url, sourceLabel: `${noun[0].toUpperCase() + noun.slice(1)} on YouTube` })];
   }
 
+  // ---- Summary line, clipboard copy, toolbar badge ---------------------------
+  let lastPageCards = [];
+  function summarise(cards) {
+    const found = cards.filter(c => c.status === STATUS.FOUND || c.status === STATUS.INVALID || c.statusText === "Weak");
+    if (!found.length) {
+      const partial = cards.find(c => c.status === STATUS.UNAVAILABLE);
+      return partial ? "Could not check this page fully" : "No byline, disclosure or credentials found";
+    }
+    const bits = found.slice(0, 3).map(c => c.title.replace(/^Published byline: /, "Byline: ").replace(/^YouTube label: /, "YouTube: ").replace(/^Explicit AI-use disclosure in .*/, "AI-use disclosure").replace(/^Content Credentials embedded in an article image$/, "Signed image"));
+    return bits.join(" · ") + (found.length > 3 ? ` · +${found.length - 3} more` : "");
+  }
+  function showSummary(cards) {
+    lastPageCards = cards;
+    const box = $("#summary-page"); box.hidden = false;
+    $("#summary-page-text").textContent = summarise(cards);
+    const copy = $("#copy-page"); copy.textContent = "Copy summary"; copy.disabled = false;
+  }
+  function summaryText(cards, url) {
+    const lines = [`AI Content Tagger · ${url || ""}`.trim()];
+    for (const c of cards) {
+      lines.push(`- [${c.kind} · ${c.statusText || STATUS_TEXT[c.status] || c.status}] ${c.title}`);
+      if (c.quote) lines.push(`  “${c.quote}”`);
+      if (c.detail) lines.push(`  ${c.detail}`);
+      if (c.sourceUrl) lines.push(`  Source: ${c.sourceUrl}`);
+      if (c.scope) lines.push(`  Applies to: ${c.scope}`);
+    }
+    lines.push("Absence of evidence is not evidence of human-only authorship.");
+    return lines.join("\n");
+  }
+  async function copySummary() {
+    const button = $("#copy-page");
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      await navigator.clipboard.writeText(summaryText(lastPageCards, tab?.url));
+      button.textContent = "Copied";
+    } catch {
+      button.textContent = "Copy failed";
+    }
+    setTimeout(() => { button.textContent = "Copy summary"; }, 1800);
+  }
+  // Badge: AI = disclosure or AI label found, SIG = signed image, ! = invalid, · = nothing found.
+  async function setBadge(tabId, cards) {
+    if (!tabId || !chrome.action?.setBadgeText) return;
+    let text = "·", color = "#6b7280";
+    if (cards.some(c => c.status === STATUS.INVALID)) { text = "!"; color = "#b91c1c"; }
+    else if (cards.some(c => c.kind === KIND.PLATFORM && c.status === STATUS.FOUND)) { text = "AI"; color = "#4f46e5"; }
+    else if (cards.some(c => c.kind === KIND.SIGNED && (c.status === STATUS.FOUND || c.statusText === "Present, unverified"))) { text = "SIG"; color = "#15803d"; }
+    else if (cards.every(c => c.status === STATUS.UNAVAILABLE)) { text = ""; }
+    try {
+      await chrome.action.setBadgeBackgroundColor({ tabId, color });
+      await chrome.action.setBadgeText({ tabId, text });
+    } catch { /* badge is cosmetic */ }
+  }
+
   async function checkPage() {
     const button = $("#check-page"), list = $("#results-page");
+    $("#summary-page").hidden = true;
     setBusy(button, list, true);
     renderCards(list, [evidence({ kind: KIND.UNKNOWN, status: "loading", title: "Reading the current tab…" })]);
     let tab;
@@ -235,20 +291,40 @@
       if (isRestrictedUrl(tab.url)) throw new Error("Cannot access this page");
       const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["lib.js", "inspect.js"] });
       if (!result || typeof result !== "object") throw new Error("The page returned no result");
-      if (result.type === "youtube") { renderCards(list, cardsForYouTube(result)); return; }
-      const cards = cardsForArticle(result);
+      if (result.type === "youtube") {
+        const cards = cardsForYouTube(result);
+        renderCards(list, cards); showSummary(cards); setBadge(tab.id, cards);
+        return;
+      }
+      let cards = cardsForArticle(result);
       renderCards(list, cards);
       if (result.imageCandidates?.length) {
         renderCards(list, [...cards, evidence({ kind: KIND.SIGNED, status: "loading", title: `Checking ${result.imageCandidates.length} article ${result.imageCandidates.length === 1 ? "image" : "images"} for Content Credentials…` })]);
         const [{ result: images }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: scanImagesInPage, args: [result.imageCandidates] });
-        renderCards(list, [...cards, ...cardsForImages(images || [], result.scopeName)]);
+        cards = [...cards, ...cardsForImages(images || [], result.scopeName)];
+        renderCards(list, cards);
       }
+      showSummary(cards); setBadge(tab.id, cards);
     } catch (err) {
       renderCards(list, [evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: "This page could not be checked",
         detail: explainPageError(err?.message, tab?.url) })]);
     } finally {
       setBusy(button, list, false);
+      button.textContent = "Check again";
     }
+  }
+
+  // Auto-run: clicking the toolbar icon is already the user gesture activeTab needs,
+  // so check the page as soon as the popup opens when the tab is checkable.
+  let autoRan = false;
+  async function autoRunIfPossible() {
+    if (autoRan || $("#panel-page").hidden) return;
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.url || isRestrictedUrl(tab.url)) return;
+      autoRan = true;
+      await checkPage();
+    } catch { /* leave the manual button */ }
   }
 
   // ---- Link ----------------------------------------------------------------------
@@ -417,7 +493,7 @@
       document.getElementById(`panel-${tab.dataset.panel}`).hidden = !on;
       if (on && focus) tab.focus();
     }
-    try { localStorage.setItem("ce.tab", name); } catch { /* storage may be unavailable */ }
+    try { localStorage.setItem("act.tab", name); } catch { /* storage may be unavailable */ }
   }
   for (const tab of tabs) {
     tab.addEventListener("click", () => selectTab(tab.dataset.panel));
@@ -429,8 +505,21 @@
     });
   }
 
+  // ---- How to use ----------------------------------------------------------------
+  function showHelp(open, anchor) {
+    const panel = $("#howto"), toggle = $("#help-toggle");
+    panel.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    if (open && anchor) $(anchor)?.scrollIntoView({ block: "start" });
+    if (!open) { try { localStorage.setItem("act.seenHowTo", "1"); } catch { /* ignore */ } }
+  }
+  $("#help-toggle").addEventListener("click", () => showHelp($("#howto").hidden));
+  $("#help-footer").addEventListener("click", () => showHelp(true));
+  $("#help-dismiss").addEventListener("click", () => { showHelp(false); $("#check-page").focus(); });
+
   // ---- Wiring --------------------------------------------------------------------
   $("#check-page").addEventListener("click", checkPage);
+  $("#copy-page").addEventListener("click", copySummary);
   $("#check-link").addEventListener("click", checkLink);
   $("#link-input").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); checkLink(); } });
   $("#image-input").addEventListener("change", e => checkImage(e.target.files?.[0]));
@@ -439,8 +528,11 @@
   for (const type of ["dragleave", "drop"]) zone.addEventListener(type, e => { e.preventDefault(); zone.classList.remove("is-over"); });
   zone.addEventListener("drop", e => checkImage(e.dataTransfer?.files?.[0]));
 
-  let initial = "page";
-  try { initial = localStorage.getItem("ce.tab") || "page"; } catch { /* ignore */ }
+  let initial = "page", seenHowTo = false;
+  try { initial = localStorage.getItem("act.tab") || "page"; seenHowTo = localStorage.getItem("act.seenHowTo") === "1"; } catch { /* ignore */ }
   selectTab(tabs.some(t => t.dataset.panel === initial) ? initial : "page");
+  if (!seenHowTo) showHelp(true);
   describeTarget();
+  autoRunIfPossible();
+  for (const tab of tabs) tab.addEventListener("click", () => { if (tab.dataset.panel === "page") autoRunIfPossible(); });
 })();

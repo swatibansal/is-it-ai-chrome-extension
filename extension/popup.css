@@ -1,4 +1,4 @@
-/* Content Evidence popup. Light-first tokens; dark palette via prefers-color-scheme. */
+/* AI Content Tagger popup. Light-first tokens; dark palette via prefers-color-scheme. */
 :root {
   color-scheme: light dark;
   --bg: #ffffff;
@@ -55,6 +55,35 @@ body {
 .logo { flex: none; margin-top: 2px; border-radius: 6px; }
 .title { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
 .subtitle { margin: 2px 0 0; color: var(--fg-muted); font-size: 12px; }
+
+.header-text { flex: 1; min-width: 0; }
+.icon-btn {
+  flex: none; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--border); background: var(--bg-muted);
+  color: var(--fg-muted); font: inherit; font-weight: 700; cursor: pointer;
+}
+.icon-btn:hover, .icon-btn[aria-expanded="true"] { color: var(--fg); border-color: var(--accent); }
+.link-btn { appearance: none; border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-size: inherit; cursor: pointer; text-decoration: underline; }
+
+/* How to use */
+.howto { margin: 10px 16px 4px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-muted); }
+.howto-title { margin: 0 0 8px; font-size: 14px; font-weight: 650; }
+.howto-subtitle { margin: 12px 0 6px; font-size: 12.5px; font-weight: 650; }
+.howto-steps { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.howto-steps li { line-height: 1.45; }
+.howto-try { margin: 10px 0 0; font-size: 12.5px; color: var(--fg-muted); }
+.howto-try a { color: var(--accent); text-decoration: none; }
+.howto-try a:hover { text-decoration: underline; }
+.howto-labels { margin: 0; display: grid; gap: 6px; font-size: 12.5px; }
+.howto-labels > div { display: grid; gap: 4px; }
+.howto-labels dt, .howto-labels dd { margin: 0; }
+.howto-labels dd { color: var(--fg-muted); }
+.howto-privacy { margin: 10px 0; font-size: 12px; color: var(--fg-muted); }
+.howto .btn-primary { width: auto; }
+
+/* Summary */
+.summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding: 8px 10px; border-radius: 8px; background: var(--bg-muted); }
+.summary-text { margin: 0; font-size: 12.5px; font-weight: 550; }
+.summary .btn-small { flex: none; }
 
 /* Tabs */
 .tabs { display: flex; gap: 2px; margin: 0 16px; padding: 3px; background: var(--bg-muted); border-radius: 9px; }

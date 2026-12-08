@@ -227,6 +227,59 @@ test("image: real C2PA files are verified locally (valid, invalid, none)", { ski
   await popup.close();
 });
 
+test("first run shows How to use; dismissing it is remembered; help reopens from header and footer", async () => {
+  const popup = await openPopupFor(context, extId, target, { keepHelp: true });
+  assert.equal(await popup.isVisible("#howto"), true, "How to use shows on first run");
+  assert.match(await popup.textContent("#howto"), /This page.*Link.*Image/s);
+  assert.ok((await popup.locator('#howto a[href*="youtube.com/shorts/KoOY36Glshc"]').count()) === 1, "example link present");
+  await popup.click("#help-dismiss");
+  assert.equal(await popup.isHidden("#howto"), true);
+  await popup.reload();
+  assert.equal(await popup.isHidden("#howto"), true, "dismissal remembered");
+  await popup.click("#help-toggle");
+  assert.equal(await popup.isVisible("#howto"), true);
+  assert.equal(await popup.getAttribute("#help-toggle", "aria-expanded"), "true");
+  await popup.click("#help-toggle");
+  await popup.click("#help-footer");
+  assert.equal(await popup.isVisible("#howto"), true);
+  await shoot(popup, "popup-howto");
+  await popup.close();
+});
+
+test("auto-run: the page check starts by itself when the popup opens on a checkable tab", async () => {
+  await target.goto(`${origin}/blog-with-author.html`);
+  const popup = await openPopupFor(context, extId, target);
+  await popup.click("#tab-page"); // auto-run only applies to the remembered Page tab
+  // The harness opens the popup as a tab, so on first load the active tab is the popup itself and
+  // nothing runs. A reload now happens with the fixture active, which is how a real popup opens.
+  await popup.reload();
+  await settle(popup);
+  const r = await cards(popup, "#results-page");
+  assert.equal(r.length, 2, "results appeared without clicking");
+  assert.match(r[0].title, /Jane Writer/);
+  assert.equal(await popup.textContent("#check-page"), "Check again");
+  assert.equal(await popup.isVisible("#summary-page"), true);
+  assert.match(await popup.textContent("#summary-page-text"), /Byline: Jane Writer · AI-use disclosure/);
+  assert.ok(r[0].actions.includes("Why a byline isn't proof"));
+  const badge = await popup.evaluate(async () => { const [t] = await chrome.tabs.query({ active: true, currentWindow: true }); return chrome.action.getBadgeText({ tabId: t.id }); });
+  assert.equal(badge, "AI");
+  await popup.click("#copy-page");
+  assert.match(await popup.textContent("#copy-page"), /Copied|Copy failed/);
+  await shoot(popup, "popup-autorun-summary");
+  await popup.close();
+});
+
+test("auto-run skips restricted tabs and leaves the manual button", async () => {
+  await target.goto("chrome://version/");
+  const popup = await openPopupFor(context, extId, target);
+  await popup.click("#tab-page");
+  await popup.reload();
+  await popup.waitForTimeout(600);
+  assert.equal((await cards(popup, "#results-page")).length, 0);
+  assert.equal(await popup.textContent("#check-page"), "Check this page");
+  await popup.close();
+});
+
 test("tabs are keyboard accessible and remembered", async () => {
   const popup = await openPopupFor(context, extId, target);
   await popup.focus("#tab-page");

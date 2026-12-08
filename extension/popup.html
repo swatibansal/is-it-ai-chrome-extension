@@ -3,17 +3,37 @@
 <head>
 <meta charset="utf-8">
 <meta name="color-scheme" content="light dark">
-<title>Content Evidence</title>
+<title>AI Content Tagger</title>
 <link rel="stylesheet" href="popup.css">
 </head>
 <body>
 <header class="header">
   <img class="logo" src="icons/icon-32.png" width="24" height="24" alt="">
-  <div>
-    <h1 class="title">Content Evidence</h1>
+  <div class="header-text">
+    <h1 class="title">AI Content Tagger</h1>
     <p class="subtitle">Where evidence of AI use comes from, and what it applies to.</p>
   </div>
+  <button class="icon-btn" id="help-toggle" type="button" aria-expanded="false" aria-controls="howto" title="How to use">?<span class="visually-hidden"> How to use</span></button>
 </header>
+
+<section class="howto" id="howto" hidden aria-label="How to use">
+  <h2 class="howto-title">How to use</h2>
+  <ol class="howto-steps">
+    <li><strong>This page.</strong> Open an article or a YouTube video and click the toolbar icon. The check runs by itself and shows who is credited, any AI-use disclosure, and whether article images carry Content Credentials.</li>
+    <li><strong>Link.</strong> Paste a YouTube link. The video's public page is read for its “How this was made” label without opening a tab.</li>
+    <li><strong>Image.</strong> Drop an image file to verify its Content Credentials signature and see the recorded creation steps.</li>
+  </ol>
+  <p class="howto-try">Try it: <a href="https://www.youtube.com/shorts/KoOY36Glshc" target="_blank" rel="noopener noreferrer">a Short labelled “Made with AI”</a> · <a href="https://www.youtube.com/watch?v=ODyROOW1dCo" target="_blank" rel="noopener noreferrer">Google's Veo 3 video (only “Auto-dubbed”)</a> · <a href="https://github.com/contentauth/c2pa-rs/tree/main/sdk/tests/fixtures" target="_blank" rel="noopener noreferrer">signed test images (C.jpg, E-sig-CA.jpg)</a></p>
+  <h3 class="howto-subtitle" id="labels-help">What the labels mean</h3>
+  <dl class="howto-labels">
+    <div><dt><span class="chip" data-kind="attribution">Attribution</span></dt><dd>Who the publisher credits. A byline is a claim by the publisher, never proof of how the text was made.</dd></div>
+    <div><dt><span class="chip" data-kind="platform">Platform disclosure</span></dt><dd>A statement by the publisher or platform, such as YouTube's “Made with AI” label or a disclosure line in an article.</dd></div>
+    <div><dt><span class="chip" data-kind="signed">Signed provenance</span></dt><dd>Content Credentials (C2PA) embedded in a file. A valid signature proves the recorded steps were not altered; it does not by itself say who the signer is unless a trust list is loaded.</dd></div>
+    <div><dt><span class="chip" data-kind="unknown">Unknown</span></dt><dd>No evidence was found. This is never evidence of human authorship.</dd></div>
+  </dl>
+  <p class="howto-privacy">Everything runs on this device. The only network request is the Link tab fetching the YouTube page you pasted. No scores, no uploads.</p>
+  <button class="btn btn-primary" id="help-dismiss" type="button">Got it</button>
+</section>
 
 <nav class="tabs" role="tablist" aria-label="What to check">
   <button class="tab" role="tab" id="tab-page" aria-controls="panel-page" aria-selected="true" data-panel="page">This page</button>
@@ -25,6 +45,10 @@
   <section class="panel" id="panel-page" role="tabpanel" aria-labelledby="tab-page">
     <p class="hint" id="page-target">Checks the article or YouTube video in the current tab for a byline and an explicit AI-use disclosure.</p>
     <button class="btn btn-primary" id="check-page" type="button">Check this page</button>
+    <div class="summary" id="summary-page" hidden>
+      <p class="summary-text" id="summary-page-text"></p>
+      <button class="btn btn-ghost btn-small" id="copy-page" type="button">Copy summary</button>
+    </div>
     <ol class="results" id="results-page" aria-live="polite" aria-busy="false"></ol>
   </section>
 
@@ -50,7 +74,7 @@
 </main>
 
 <footer class="footer">
-  <p>A byline or a missing disclosure never proves human-only authorship. This tool shows evidence and its source; it does not score content.</p>
+  <p>A byline or a missing disclosure never proves human-only authorship. This tool shows evidence and its source; it does not score content. <button class="link-btn" id="help-footer" type="button">How to use</button></p>
 </footer>
 
 <template id="card-template">

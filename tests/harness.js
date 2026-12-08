@@ -63,8 +63,11 @@ async function launch(extDir) {
 
 // Open the popup as a tab, then make `targetPage` the active tab so
 // chrome.tabs.query({active:true,currentWindow:true}) resolves to it.
-async function openPopupFor(context, extId, targetPage) {
+async function openPopupFor(context, extId, targetPage, { keepHelp = false } = {}) {
   const popup = await context.newPage();
+  // First-run onboarding would cover the UI in every test; mark it seen unless a test wants it.
+  if (!keepHelp) await popup.addInitScript(() => { try { localStorage.setItem("act.seenHowTo", "1"); } catch {} });
+  else await popup.addInitScript(() => { try { if (!sessionStorage.getItem("act.test.fresh")) { localStorage.removeItem("act.seenHowTo"); sessionStorage.setItem("act.test.fresh", "1"); } } catch {} });
   await popup.goto(`chrome-extension://${extId}/popup.html`);
   await popup.evaluate(async targetUrl => {
     const me = await chrome.tabs.getCurrent();
