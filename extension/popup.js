@@ -1,0 +1,446 @@
+// Popup controller: tabs, user-triggered checks, and evidence rendering.
+// All extracted text is rendered as text; links are shown only when they are http(s).
+(() => {
+  "use strict";
+  const { KIND, STATUS, safeHttpUrl, isRestrictedUrl, parseYouTubeUrl, isSingleUrl, parseYouTubeWatchHtml, detectC2PA, describeSourceType, evidence, explainPageError } = self.ContentEvidence;
+
+  const VERIFY_URL = "https://contentcredentials.org/verify";
+  const MAX_IMAGE_BYTES = 64 * 1024 * 1024;
+  const $ = sel => document.querySelector(sel);
+
+  const KIND_SLUG = {
+    [KIND.SIGNED]: "signed", [KIND.PLATFORM]: "platform", [KIND.DETECTOR]: "detector",
+    [KIND.UNKNOWN]: "unknown", [KIND.ATTRIBUTION]: "attribution",
+  };
+  const STATUS_TEXT = {
+    [STATUS.FOUND]: "Found", [STATUS.MISSING]: "Not found",
+    [STATUS.INVALID]: "Invalid", [STATUS.UNAVAILABLE]: "Could not check", loading: "Checking…",
+  };
+
+  // ---- Rendering -----------------------------------------------------------------
+  function renderCards(list, cards) {
+    const tpl = $("#card-template");
+    list.replaceChildren();
+    for (const card of cards) {
+      const node = tpl.content.firstElementChild.cloneNode(true);
+      const f = name => node.querySelector(`[data-field="${name}"]`);
+      f("kind").textContent = card.kind;
+      f("kind").dataset.kind = KIND_SLUG[card.kind] || "unknown";
+      f("status").textContent = card.statusText || STATUS_TEXT[card.status] || card.status;
+      f("status").dataset.status = card.status;
+      f("title").textContent = card.title;
+      const detail = f("detail");
+      if (card.quote) {
+        const q = document.createElement("q");
+        q.textContent = card.quote;
+        detail.append(q);
+        if (card.detail) detail.append(" " + card.detail);
+      } else {
+        detail.textContent = card.detail || "";
+      }
+      const sourceRow = f("source-row");
+      if (card.sourceLabel || card.sourceUrl) {
+        const dd = f("source");
+        if (card.sourceUrl) {
+          const a = document.createElement("a");
+          a.href = card.sourceUrl; a.target = "_blank"; a.rel = "noopener noreferrer";
+          a.textContent = card.sourceLabel || hostOf(card.sourceUrl);
+          a.title = card.sourceUrl;
+          dd.append(a);
+        } else {
+          dd.textContent = card.sourceLabel;
+        }
+      } else {
+        sourceRow.hidden = true;
+      }
+      const scopeRow = f("scope-row");
+      if (card.scope) f("scope").textContent = card.scope; else scopeRow.hidden = true;
+      const actions = f("actions");
+      for (const action of card.actions || []) {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "btn btn-ghost btn-small"; b.textContent = action.label;
+        b.addEventListener("click", action.onClick);
+        actions.append(b);
+      }
+      list.append(node);
+    }
+  }
+  function hostOf(url) { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } }
+  function setBusy(button, list, busy, label) {
+    button.disabled = busy;
+    list.setAttribute("aria-busy", String(busy));
+    if (busy) {
+      button.dataset.label = button.textContent;
+      button.replaceChildren(Object.assign(document.createElement("span"), { className: "spinner", ariaHidden: "true" }), document.createTextNode(label || "Checking…"));
+    } else if (button.dataset.label) {
+      button.textContent = button.dataset.label;
+    }
+  }
+  const openTab = url => chrome.tabs.create({ url });
+
+  // ---- Shared cards --------------------------------------------------------------
+  const notProof = "Absence of a disclosure is not evidence of human-only authorship.";
+
+  function authorshipUnknownCard(detail) {
+    return evidence({ kind: KIND.ATTRIBUTION, status: STATUS.MISSING, title: "Authorship unknown",
+      detail: detail || "No source evidence was available for who published this." });
+  }
+  function disclosureCard({ line, sourceUrl, sourceLabel, scope, where, checkedNote }) {
+    if (line) {
+      return { ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, title: `Explicit AI-use disclosure in ${where}`,
+        sourceUrl, sourceLabel, scope }), quote: line };
+    }
+    return evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, title: `No explicit AI-use disclosure in ${where}`,
+      detail: `${checkedNote || ""} ${notProof}`.trim(), sourceUrl, sourceLabel, scope });
+  }
+
+  // ---- This page -----------------------------------------------------------------
+  async function describeTarget() {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tab?.url && !isRestrictedUrl(tab.url)) {
+        $("#page-target").textContent = `Checks ${hostOf(tab.url)} for a byline and an explicit AI-use disclosure. Nothing leaves your browser.`;
+      } else if (tab?.url) {
+        $("#page-target").textContent = "Chrome does not let extensions read this page. Switch to an article or YouTube video.";
+      }
+    } catch { /* keep default hint */ }
+  }
+
+  const MIN_READABLE = 400;
+
+  function cardsForArticle(r) {
+    const cards = [];
+    const pageUrl = safeHttpUrl(r.canonicalUrl) || safeHttpUrl(r.pageUrl);
+    if (r.author?.name) {
+      const card = evidence({ kind: KIND.ATTRIBUTION, status: STATUS.FOUND, title: `Published byline: ${r.author.name}`,
+        detail: `From the ${r.author.via}. A byline is an attribution by the publisher, not proof of how the text was produced.`,
+        sourceUrl: safeHttpUrl(r.author.url) || pageUrl,
+        sourceLabel: safeHttpUrl(r.author.url) ? "Author profile" : "This page",
+        scope: `This ${r.scopeName}` });
+      if (r.author.weak) {
+        card.statusText = "Weak";
+        card.detail = `From the ${r.author.via}. This is ${r.author.weak}, so it does not identify who wrote the text.`;
+      }
+      cards.push(card);
+    } else {
+      cards.push(authorshipUnknownCard(`No byline, author link, or article metadata was found in the ${r.scopeName}.`));
+    }
+    if (r.aiBadge) {
+      cards.push({ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, title: "Publisher AI badge next to the byline",
+        detail: `A ${r.aiBadge.via}. The publisher marks this piece as involving AI but the badge does not say how much.`,
+        sourceUrl: pageUrl, sourceLabel: "This page", scope: `This ${r.scopeName}, as marked by the publisher` }), quote: r.aiBadge.text });
+    }
+    if (!r.disclosure && r.textLength < MIN_READABLE) {
+      cards.push(evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: `Only ${r.textLength.toLocaleString()} characters of this page were readable`,
+        detail: "A paywall, consent screen, or app shell is probably hiding the article. Dismiss it or scroll to the text, then check again.",
+        sourceUrl: pageUrl, sourceLabel: "This page" }));
+    } else {
+      cards.push(disclosureCard({
+        line: r.disclosure, sourceUrl: pageUrl, sourceLabel: "This page", where: `the ${r.scopeName} text`,
+        scope: r.disclosure ? `The whole ${r.scopeName}, as stated by the publisher` : "",
+        checkedNote: `Checked ${r.textLength.toLocaleString()} characters of visible ${r.scopeName} text for a labelled disclosure.`,
+      }));
+    }
+    return cards;
+  }
+
+  // Runs inside the page: fetches candidate images and looks for a C2PA manifest store.
+  // Needs lib.js to have been injected into this tab's isolated world already.
+  async function scanImagesInPage(urls) {
+    const detect = self.ContentEvidence?.detectC2PA;
+    if (!detect) return urls.map(url => ({ url, error: "detector unavailable" }));
+    const MAX = 15 * 1024 * 1024;
+    return Promise.all(urls.map(async url => {
+      const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 5000);
+      try {
+        const res = await fetch(url, { mode: "cors", credentials: "omit", cache: "force-cache", signal: ctrl.signal });
+        if (!res.ok) return { url, error: `HTTP ${res.status}` };
+        const len = Number(res.headers.get("content-length") || 0);
+        if (len > MAX) return { url, error: "too large" };
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        if (bytes.length > MAX) return { url, error: "too large" };
+        return { url, ...detect(bytes) };
+      } catch (err) {
+        return { url, error: err?.name === "AbortError" ? "timed out" : "blocked by the image host (cross-site)" };
+      } finally { clearTimeout(timer); }
+    }));
+  }
+
+  function cardsForImages(results, scopeName) {
+    const present = results.filter(r => r.present);
+    const unreadable = results.filter(r => r.error);
+    const cards = present.map(r => ({ ...evidence({ kind: KIND.SIGNED, status: STATUS.UNAVAILABLE, statusText: "Present, unverified",
+      title: "Content Credentials embedded in an article image",
+      detail: `A C2PA manifest store was found (${r.how}). Validate the signature with Content Credentials Verify before relying on its claims.`,
+      sourceUrl: r.url, sourceLabel: "Image file", scope: `This image only, not the ${scopeName} text` }),
+      actions: [{ label: "Open Content Credentials Verify", onClick: () => openTab(VERIFY_URL) }] }));
+    if (!present.length) {
+      const checked = results.length - unreadable.length;
+      cards.push(evidence({ kind: KIND.UNKNOWN, status: checked ? STATUS.MISSING : STATUS.UNAVAILABLE,
+        title: checked ? `No Content Credentials in ${checked} ${checked === 1 ? "image" : "images"} checked` : "Article images could not be checked",
+        detail: (unreadable.length ? `${unreadable.length} ${unreadable.length === 1 ? "image was" : "images were"} unreadable (${[...new Set(unreadable.map(u => u.error))].join("; ")}). ` : "")
+          + "Platforms often strip credentials on upload, so this says nothing about how the images were made.",
+        scope: `Images in this ${scopeName}` }));
+    }
+    return cards;
+  }
+
+  function cardsForYouTube(r) {
+    const url = safeHttpUrl(r.canonicalUrl) || safeHttpUrl(r.pageUrl);
+    const noun = r.videoKind === "shorts" ? "Short" : "video";
+    const helpAction = helpUrl => (helpUrl ? [{ label: "What this label means", onClick: () => openTab(helpUrl) }] : []);
+
+    if (r.entries?.length) {
+      return r.entries.map(e => {
+        const isAI = e.type === "ai", isDub = e.type === "dubbed";
+        return { ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, title: `YouTube label: ${e.label}`,
+          detail: isAI
+            ? `Shown by YouTube under “How this was made” because the uploader disclosed altered or synthetic content. It does not say which tool was used or how much of the ${noun} is generated.`
+            : isDub
+              ? "Shown by YouTube under “How this was made”. This entry covers dubbed audio tracks, not the original sound or visuals."
+              : "Shown by YouTube under “How this was made”.",
+          sourceUrl: url, sourceLabel: `${noun[0].toUpperCase() + noun.slice(1)} on YouTube`,
+          scope: isAI
+            ? `The whole ${noun}. YouTube does not mark a segment, so the label applies to all of it.`
+            : isDub ? "Audio tracks in some languages only. The original video is not covered by this entry." : `This ${noun}, as stated by YouTube.` }),
+          quote: e.description || "", actions: helpAction(e.helpUrl) };
+      });
+    }
+    if (r.legacyMarker) {
+      return [{ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, title: "YouTube disclosure label is visible",
+        detail: "Shown by YouTube in the video details.", sourceUrl: url, sourceLabel: `${noun[0].toUpperCase() + noun.slice(1)} on YouTube`,
+        scope: `The whole ${noun}. YouTube does not mark a segment, so the label applies to all of it.` }), quote: r.legacyMarker }];
+    }
+    if (!r.descriptionLoaded) {
+      return [evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: `The ${noun}'s description has not loaded`,
+        detail: r.videoKind === "shorts"
+          ? "Wait for the Short to load (or open the ⋮ menu and choose Description), then check again."
+          : "Wait for the title and description to appear, then check again.",
+        sourceUrl: url, sourceLabel: `${noun[0].toUpperCase() + noun.slice(1)} on YouTube` })];
+    }
+    return [evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, title: `No “How this was made” label on this ${noun}`,
+      detail: `YouTube adds that section to the description when the uploader discloses altered or synthetic content. None is attached to this ${noun}, including in the collapsed part of the description. ${notProof}`,
+      sourceUrl: url, sourceLabel: `${noun[0].toUpperCase() + noun.slice(1)} on YouTube` })];
+  }
+
+  async function checkPage() {
+    const button = $("#check-page"), list = $("#results-page");
+    setBusy(button, list, true);
+    renderCards(list, [evidence({ kind: KIND.UNKNOWN, status: "loading", title: "Reading the current tab…" })]);
+    let tab;
+    try {
+      await describeTarget();
+      [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab) throw new Error("No active tab");
+      if (isRestrictedUrl(tab.url)) throw new Error("Cannot access this page");
+      const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["lib.js", "inspect.js"] });
+      if (!result || typeof result !== "object") throw new Error("The page returned no result");
+      if (result.type === "youtube") { renderCards(list, cardsForYouTube(result)); return; }
+      const cards = cardsForArticle(result);
+      renderCards(list, cards);
+      if (result.imageCandidates?.length) {
+        renderCards(list, [...cards, evidence({ kind: KIND.SIGNED, status: "loading", title: `Checking ${result.imageCandidates.length} article ${result.imageCandidates.length === 1 ? "image" : "images"} for Content Credentials…` })]);
+        const [{ result: images }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: scanImagesInPage, args: [result.imageCandidates] });
+        renderCards(list, [...cards, ...cardsForImages(images || [], result.scopeName)]);
+      }
+    } catch (err) {
+      renderCards(list, [evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: "This page could not be checked",
+        detail: explainPageError(err?.message, tab?.url) })]);
+    } finally {
+      setBusy(button, list, false);
+    }
+  }
+
+  // ---- Link ----------------------------------------------------------------------
+  const YT_ORIGIN = "https://www.youtube.com/*";
+  const openAction = (label, url) => ({ label, onClick: () => openTab(url) });
+
+  async function checkLink() {
+    const list = $("#results-link"), button = $("#check-link");
+    const input = $("#link-input").value.trim();
+    if (!input) {
+      renderCards(list, [evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: "Nothing to check", detail: "Paste a link first." })]);
+      $("#link-input").focus();
+      return;
+    }
+    if (!isSingleUrl(input)) {
+      renderCards(list, [evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: "That is not a web link",
+        detail: "Paste one http(s) URL. Text is not checked: it carries no source, so nothing about it can be verified." })]);
+      return;
+    }
+    const yt = parseYouTubeUrl(input);
+    if (!yt) {
+      renderCards(list, [{ ...evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: "Only YouTube links are checked here",
+        detail: "Open the page in a new tab, then use “This page” to read its byline, disclosures and image credentials.",
+        sourceUrl: safeHttpUrl(input), sourceLabel: hostOf(input) }), actions: [openAction("Open in a new tab", safeHttpUrl(input))] }]);
+      return;
+    }
+    const what = yt.kind === "shorts" ? "Short" : yt.kind === "live" ? "live stream" : "video";
+    setBusy(button, list, true, "Checking…");
+    renderCards(list, [evidence({ kind: KIND.PLATFORM, status: "loading", title: `Reading the ${what}'s page on YouTube…` })]);
+    try {
+      // Permission is requested inside the click, so Chrome shows its prompt once.
+      const granted = await chrome.permissions.contains({ origins: [YT_ORIGIN] }) || await chrome.permissions.request({ origins: [YT_ORIGIN] });
+      if (!granted) {
+        renderCards(list, [{ ...evidence({ kind: KIND.PLATFORM, status: STATUS.UNAVAILABLE, statusText: "Needs permission", title: `YouTube ${what} link recognised`,
+          detail: "Without permission to contact youtube.com the label cannot be read here. Open the video and use “This page” instead.",
+          sourceUrl: yt.canonicalUrl, sourceLabel: "Video on YouTube", scope: `The whole ${what}` }), actions: [openAction("Open video in a new tab", yt.canonicalUrl)] }]);
+        return;
+      }
+      const watchUrl = `https://www.youtube.com/watch?v=${yt.id}`;
+      const res = await fetch(watchUrl, { credentials: "omit", cache: "no-store" });
+      if (!res.ok) throw new Error(`YouTube answered HTTP ${res.status}`);
+      const parsed = parseYouTubeWatchHtml(await res.text());
+      if (!parsed.isWatchPage) {
+        renderCards(list, [{ ...evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: "YouTube did not return the video page",
+          detail: "A consent screen or an unavailable video was returned instead. Open the video in a tab and use “This page”.",
+          sourceUrl: yt.canonicalUrl, sourceLabel: "Video on YouTube" }), actions: [openAction("Open video in a new tab", yt.canonicalUrl)] }]);
+        return;
+      }
+      const cards = cardsForYouTube({ type: "youtube", canonicalUrl: yt.canonicalUrl, pageUrl: watchUrl, videoKind: yt.kind,
+        entries: parsed.entries, sectionFound: parsed.entries.length > 0, legacyMarker: null, descriptionLoaded: true });
+      if (parsed.title) cards.unshift(evidence({ kind: KIND.ATTRIBUTION, status: STATUS.FOUND, title: `Video: ${parsed.title}`,
+        detail: "Title as published on YouTube. The uploader's channel is the attribution; open the video to see it.",
+        sourceUrl: yt.canonicalUrl, sourceLabel: "Video on YouTube", scope: `This ${what}` }));
+      cards[cards.length - 1].actions = [...(cards[cards.length - 1].actions || []), openAction("Open video", yt.canonicalUrl)];
+      renderCards(list, cards);
+    } catch (err) {
+      renderCards(list, [{ ...evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: "The link could not be checked",
+        detail: `${err?.message || "Unknown error"}. Open the video in a tab and use “This page”.`,
+        sourceUrl: yt.canonicalUrl, sourceLabel: "Video on YouTube" }), actions: [openAction("Open video in a new tab", yt.canonicalUrl)] }]);
+    } finally {
+      setBusy(button, list, false);
+    }
+  }
+
+  // ---- Image ---------------------------------------------------------------------
+  const ACTION_WORDS = {
+    "c2pa.created": "Created", "c2pa.edited": "Edited", "c2pa.opened": "Opened", "c2pa.placed": "Placed an ingredient",
+    "c2pa.color_adjustments": "Colour adjusted", "c2pa.cropped": "Cropped", "c2pa.resized": "Resized", "c2pa.filtered": "Filtered",
+    "c2pa.converted": "Converted", "c2pa.published": "Published", "c2pa.transcoded": "Transcoded", "c2pa.drawing": "Drawn",
+    "c2pa.orientation": "Rotated or flipped", "c2pa.removed": "Removed an ingredient", "c2pa.repackaged": "Repackaged", "c2pa.unknown": "Unknown action",
+  };
+  const actionWord = a => ACTION_WORDS[a] || a.replace(/^c2pa\./, "").replace(/_/g, " ");
+
+  function cardsForVerifiedImage(v, file) {
+    const source = `${file.name} (local file)`;
+    const signer = v.signer?.issuer || v.signer?.commonName || "an unnamed signer";
+    const when = v.signer?.time ? ` on ${new Date(v.signer.time).toLocaleString()}` : "";
+    const gen = v.claimGenerator ? ` Recorded by ${v.claimGenerator}.` : "";
+    const cards = [];
+    if (v.validationState === "Invalid" || v.failures?.length) {
+      cards.push(evidence({ kind: KIND.SIGNED, status: STATUS.INVALID, title: "Content Credentials are invalid",
+        detail: `The signature or the signed data does not check out (${v.failures.map(f => f.code).join(", ") || "validation failed"}). The file may have been altered after signing, or the credentials were tampered with. Treat every recorded claim as unverified.`,
+        sourceLabel: source, scope: "This image file" }));
+    } else {
+      const trusted = v.validationState === "Trusted";
+      cards.push(evidence({ kind: KIND.SIGNED, status: STATUS.FOUND, statusText: trusted ? "Valid, trusted signer" : "Valid signature",
+        title: trusted ? `Content Credentials verified, signed by ${signer}` : `Content Credentials signed by ${signer}`,
+        detail: (trusted
+          ? `The signature is valid${when} and the signer is on the loaded trust list, so the recorded claims below are authenticated.`
+          : `The signature is valid${when}, so the claims below have not been altered since signing. No trust list is loaded, so the signer's identity is as stated in its certificate and has not been checked against a known list.`) + gen
+          + (v.signer?.revoked ? " The signing certificate has been revoked." : ""),
+        sourceLabel: source, scope: "This image file" }));
+    }
+    if (v.actions?.length) {
+      const lines = v.actions.slice(0, 8).map(a => {
+        const parts = [actionWord(a.action)];
+        const st = describeSourceType(a.digitalSourceType); if (st) parts.push(st.toLowerCase());
+        if (a.softwareAgent) parts.push(`with ${a.softwareAgent}`);
+        return parts.join(", ");
+      });
+      const ai = v.actions.find(a => /trainedAlgorithmicMedia|compositeSynthetic/i.test(a.digitalSourceType || ""));
+      cards.push({ ...evidence({ kind: KIND.SIGNED, status: v.failures?.length ? STATUS.INVALID : STATUS.FOUND,
+        statusText: v.failures?.length ? "Unverified claims" : (ai ? "AI use recorded" : "Recorded"),
+        title: ai ? "The creator recorded generative AI use" : "Recorded creation and editing steps",
+        detail: lines.join(" · ") + (v.actions.length > 8 ? ` · and ${v.actions.length - 8} more` : "") + (v.ingredientCount ? `. ${v.ingredientCount} ingredient file(s) referenced.` : "."),
+        sourceLabel: source, scope: ai ? "This image file, as declared by its creator" : "This image file" }) });
+    } else {
+      cards.push(evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, title: "No creation or editing actions recorded",
+        detail: "The manifest carries no c2pa.actions assertion, so it does not say how the image was made.", sourceLabel: source, scope: "This image file" }));
+    }
+    return cards;
+  }
+
+  async function checkImage(file) {
+    const list = $("#results-image");
+    if (!file) return;
+    list.setAttribute("aria-busy", "true");
+    renderCards(list, [evidence({ kind: KIND.SIGNED, status: "loading", title: `Reading ${file.name}…` })]);
+    const handoff = { label: "Open Content Credentials Verify", onClick: () => openTab(VERIFY_URL) };
+    try {
+      if (file.size > MAX_IMAGE_BYTES) throw new Error(`File is larger than ${MAX_IMAGE_BYTES / 1024 / 1024} MB`);
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const result = detectC2PA(bytes);
+      const cards = [];
+      if (result.format === "unknown") {
+        cards.push(evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: "Unrecognised image format",
+          detail: `${file.name} is not a JPEG, PNG, WebP, GIF, HEIC or AVIF file, so Content Credentials could not be checked.` }));
+      } else if (!result.present) {
+        cards.push(evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, title: "No Content Credentials embedded",
+          detail: `The ${result.format.toUpperCase()} container holds no C2PA manifest. Credentials may have been stripped by a platform, or never attached. This says nothing about whether the image was AI-generated.`,
+          sourceLabel: `${file.name} (local file)`, scope: "This image file" }));
+      } else {
+        renderCards(list, [evidence({ kind: KIND.SIGNED, status: "loading", title: "Content Credentials found. Verifying the signature on this device…" })]);
+        const verified = self.C2PAVerifier ? await self.C2PAVerifier.verify(bytes, file.type || "") : null;
+        if (verified && verified.found) {
+          cards.push(...cardsForVerifiedImage(verified, file));
+        } else if (verified && verified.found === false) {
+          cards.push(evidence({ kind: KIND.UNKNOWN, status: STATUS.INVALID, title: "Content Credentials container is unreadable",
+            detail: `A C2PA segment was found (${result.how}) but the verifier could not parse a manifest from it, so the credentials are malformed or truncated.`,
+            sourceLabel: `${file.name} (local file)`, scope: "This image file" }));
+        } else {
+          cards.push({ ...evidence({ kind: KIND.SIGNED, status: STATUS.UNAVAILABLE, statusText: "Present, unverified", title: "Content Credentials are embedded",
+            detail: `A C2PA manifest store was found (${result.how}). ${verified?.error ? `Local verification failed (${verified.error}).` : "The local verifier is not installed."} Validate the signature with Content Credentials Verify before relying on its claims.`,
+            sourceLabel: `${file.name} (local file)`, scope: "This image file" }) });
+        }
+      }
+      cards.push({ ...evidence({ kind: KIND.SIGNED, status: STATUS.UNAVAILABLE, statusText: "Hand-off", title: "Second opinion: Content Credentials Verify",
+        detail: "This extension does not upload your file. To cross-check the signature and see thumbnails of each ingredient, drop the same file on the Verify site yourself.",
+        sourceUrl: VERIFY_URL, sourceLabel: "contentcredentials.org/verify" }), actions: [handoff] });
+      renderCards(list, cards);
+    } catch (err) {
+      renderCards(list, [evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: "The image could not be read",
+        detail: `${err?.message || "Unknown error"}. Choose the file again.` })]);
+    } finally {
+      list.setAttribute("aria-busy", "false");
+    }
+  }
+
+  // ---- Tabs ----------------------------------------------------------------------
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  function selectTab(name, focus) {
+    for (const tab of tabs) {
+      const on = tab.dataset.panel === name;
+      tab.setAttribute("aria-selected", String(on));
+      tab.tabIndex = on ? 0 : -1;
+      document.getElementById(`panel-${tab.dataset.panel}`).hidden = !on;
+      if (on && focus) tab.focus();
+    }
+    try { localStorage.setItem("ce.tab", name); } catch { /* storage may be unavailable */ }
+  }
+  for (const tab of tabs) {
+    tab.addEventListener("click", () => selectTab(tab.dataset.panel));
+    tab.addEventListener("keydown", e => {
+      const i = tabs.indexOf(tab);
+      const next = e.key === "ArrowRight" ? tabs[(i + 1) % tabs.length] : e.key === "ArrowLeft" ? tabs[(i - 1 + tabs.length) % tabs.length]
+        : e.key === "Home" ? tabs[0] : e.key === "End" ? tabs[tabs.length - 1] : null;
+      if (next) { e.preventDefault(); selectTab(next.dataset.panel, true); }
+    });
+  }
+
+  // ---- Wiring --------------------------------------------------------------------
+  $("#check-page").addEventListener("click", checkPage);
+  $("#check-link").addEventListener("click", checkLink);
+  $("#link-input").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); checkLink(); } });
+  $("#image-input").addEventListener("change", e => checkImage(e.target.files?.[0]));
+  const zone = $("#dropzone");
+  for (const type of ["dragenter", "dragover"]) zone.addEventListener(type, e => { e.preventDefault(); zone.classList.add("is-over"); });
+  for (const type of ["dragleave", "drop"]) zone.addEventListener(type, e => { e.preventDefault(); zone.classList.remove("is-over"); });
+  zone.addEventListener("drop", e => checkImage(e.dataTransfer?.files?.[0]));
+
+  let initial = "page";
+  try { initial = localStorage.getItem("ce.tab") || "page"; } catch { /* ignore */ }
+  selectTab(tabs.some(t => t.dataset.panel === initial) ? initial : "page");
+  describeTarget();
+})();

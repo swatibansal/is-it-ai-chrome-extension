@@ -1,0 +1,31 @@
+# Content Evidence
+
+Local-first Chrome Manifest V3 extension that shows where evidence of AI use comes from and what it applies to. Plain JavaScript, no build step, minimal permissions (`activeTab`, `scripting`).
+
+## Layout
+
+- `extension/` is the unpacked extension. `lib.js` holds pure logic shared with tests; `inspect.js` is injected after `lib.js` into the active tab and must stay self-contained apart from `self.ContentEvidence`; `popup.js` only wires UI and maps results to evidence cards.
+- `tests/unit.test.js` covers `lib.js`. `tests/e2e.test.js` drives the real popup in Chromium through `tests/harness.js`. Fixtures live in `tests/fixtures/`; screenshots are the Chrome test record.
+- `tools/make_icons.py` regenerates icons. `build.py` and `content-evidence/` are the superseded first prototype and can be deleted.
+
+## Working rules
+
+- Run `npm test` before claiming anything works, and `npm run test:live` after touching YouTube or C2PA detection. Add a fixture and an e2e case for every new page type or state.
+- Label evidence as **Signed provenance**, **Platform disclosure**, **Detector signal**, or **Unknown**; a byline is an **Attribution**. Every card shows its source and scope.
+- Distinguish missing credentials, invalid credentials, and an unavailable check. Never collapse them into one message.
+- No AI percentages or sentence-level verdicts. Absence of evidence is never presented as proof of human authorship.
+- Render extracted text as text (`textContent`), accept only http(s) links (`safeHttpUrl`), keep page access user-triggered, and never send content or files to a third party without an explicit, labelled user action.
+- Keep the popup CSP at `script-src 'self' 'wasm-unsafe-eval'`; no inline scripts, no eval, no sandbox pages (sandboxed origins cannot create workers). Test waits must use locators, not `waitForFunction`.
+- Never commit `extension/vendor/`; rebuild it with `npm run build:c2pa` after upgrading `@contentauth/c2pa-web`.
+
+## Scope
+
+| Input | Behaviour |
+| --- | --- |
+| Blog or article | Article-scoped byline and author link (rel=author, JSON-LD, byline markup, meta); generic bylines marked Weak; AI badge beside the byline; explicit AI-use disclosure with the page URL as source; partial reads under 400 characters reported as Could not check; up to six article images scanned for C2PA. |
+| YouTube page or pasted link | Watch, Shorts, live, embed and youtu.be. Pasted links (Link tab) fetch the watch page under the optional youtube.com host permission and parse `howThisWasMadeSectionViewModel` from ytInitialData (`parseYouTubeWatchHtml`). On-page checks read the `how-this-was-made-section-view-model` element (present in the DOM while collapsed/hidden); current label text is “Made with AI”, older “Altered or synthetic content” still accepted; “Auto-dubbed” is scoped to audio only. Non-YouTube links open in a tab for user-triggered inspection. Label applies to the whole video unless a segment is stated. |
+| Image file | Local C2PA container detection, then local validation via `@contentauth/c2pa-web` bundled into the popup (source in `verifier/`, built into gitignored `vendor/` by `npm run build:c2pa`, which patches the SDK's https-only worker check so the worker loads from `vendor/c2pa_worker.js`). Report Valid / Valid-trusted / Invalid / malformed / verifier-missing distinctly, plus recorded `c2pa.actions`. Hand-off to Verify stays as a second opinion. |
+
+Removed on 2026-12-08: pasted-text checking. The Link tab replaced it the same day. Do not reintroduce AI-text detection or verdicts.
+
+Deferred: trust-list configuration (default off), validating article images (presence only today), generic video URLs, transcripts, uploaded clips with timestamped findings.

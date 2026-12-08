@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Content Evidence",
+  "version": "0.4.0",
+  "description": "Shows where evidence of AI use comes from and what it applies to: bylines, publisher and platform disclosures, and Content Credentials.",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Content Evidence: check this page",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; form-action 'none'"
+  },
+  "optional_host_permissions": [
+    "https://www.youtube.com/*"
+  ]
+}

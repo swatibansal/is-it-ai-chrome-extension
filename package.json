@@ -1,0 +1,27 @@
+{
+  "name": "content-evidence",
+  "version": "0.2.0",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "npm run test:unit && npm run test:e2e",
+    "test:unit": "node --test tests/unit.test.js",
+    "test:e2e": "node --test tests/e2e.test.js",
+    "test:e2e:headed": "HEADED=1 node --test tests/e2e.test.js",
+    "icons": "python3 tools/make_icons.py",
+    "zip": "cd extension && zip -r ../content-evidence-$npm_package_version.zip . -x '.*' && cd ..",
+    "test:live": "LIVE=1 node --test tests/live.test.js",
+    "build:c2pa": "node tools/build-c2pa.mjs"
+  },
+  "description": "Chrome MV3 extension that shows where evidence of AI use comes from and what it applies to.",
+  "devDependencies": {
+    "@contentauth/c2pa-web": "^0.17.3",
+    "esbuild": "^0.24.2",
+    "playwright": "^1.49.1"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Content Evidence</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<header class="header">
+  <img class="logo" src="icons/icon-32.png" width="24" height="24" alt="">
+  <div>
+    <h1 class="title">Content Evidence</h1>
+    <p class="subtitle">Where evidence of AI use comes from, and what it applies to.</p>
+  </div>
+</header>
+
+<nav class="tabs" role="tablist" aria-label="What to check">
+  <button class="tab" role="tab" id="tab-page" aria-controls="panel-page" aria-selected="true" data-panel="page">This page</button>
+  <button class="tab" role="tab" id="tab-link" aria-controls="panel-link" aria-selected="false" tabindex="-1" data-panel="link">Link</button>
+  <button class="tab" role="tab" id="tab-image" aria-controls="panel-image" aria-selected="false" tabindex="-1" data-panel="image">Image</button>
+</nav>
+
+<main>
+  <section class="panel" id="panel-page" role="tabpanel" aria-labelledby="tab-page">
+    <p class="hint" id="page-target">Checks the article or YouTube video in the current tab for a byline and an explicit AI-use disclosure.</p>
+    <button class="btn btn-primary" id="check-page" type="button">Check this page</button>
+    <ol class="results" id="results-page" aria-live="polite" aria-busy="false"></ol>
+  </section>
+
+  <section class="panel" id="panel-link" role="tabpanel" aria-labelledby="tab-link" hidden>
+    <label class="label" for="link-input">Paste a YouTube link</label>
+    <div class="row">
+      <input id="link-input" type="url" inputmode="url" autocomplete="off" spellcheck="false"
+        placeholder="https://www.youtube.com/watch?v=… or youtu.be/…">
+      <button class="btn btn-primary" id="check-link" type="button">Check link</button>
+    </div>
+    <p class="hint">Reads the video's public page from YouTube to find its “How this was made” disclosure. Chrome will ask once for permission to contact youtube.com. Other links can be opened in a new tab and checked with “This page”.</p>
+    <ol class="results" id="results-link" aria-live="polite" aria-busy="false"></ol>
+  </section>
+
+  <section class="panel" id="panel-image" role="tabpanel" aria-labelledby="tab-image" hidden>
+    <label class="dropzone" id="dropzone" for="image-input">
+      <span class="dropzone-title">Choose an image</span>
+      <span class="dropzone-sub">JPEG, PNG, WebP, HEIC or AVIF. Verified on this device only; nothing is uploaded.</span>
+      <input id="image-input" type="file" accept="image/*,.heic,.heif,.avif" class="visually-hidden">
+    </label>
+    <ol class="results" id="results-image" aria-live="polite" aria-busy="false"></ol>
+  </section>
+</main>
+
+<footer class="footer">
+  <p>A byline or a missing disclosure never proves human-only authorship. This tool shows evidence and its source; it does not score content.</p>
+</footer>
+
+<template id="card-template">
+  <li class="card">
+    <div class="card-head">
+      <span class="chip" data-field="kind"></span>
+      <span class="status" data-field="status"></span>
+    </div>
+    <p class="card-title" data-field="title"></p>
+    <p class="card-detail" data-field="detail"></p>
+    <dl class="meta">
+      <div data-field="source-row"><dt>Source</dt><dd data-field="source"></dd></div>
+      <div data-field="scope-row"><dt>Applies to</dt><dd data-field="scope"></dd></div>
+    </dl>
+    <div class="card-actions" data-field="actions"></div>
+  </li>
+</template>
+
+<script src="lib.js"></script>
+<script src="vendor/c2pa-verifier.bundle.js"></script>
+<script src="popup.js"></script>
+</body>
+</html>

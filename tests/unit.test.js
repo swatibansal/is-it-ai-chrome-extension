@@ -1,0 +1,105 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const lib = require("../extension/lib.js");
+const img = require("./fixtures/images");
+
+test("findDisclosure: labelled lines are found, body text is not", () => {
+  assert.equal(lib.findDisclosure("Intro\nAI disclosure: Drafted with an assistant.\nMore"), "AI disclosure: Drafted with an assistant.");
+  assert.equal(lib.findDisclosure("Generative AI Disclosure — images were produced with Midjourney"), "Generative AI Disclosure — images were produced with Midjourney");
+  assert.equal(lib.findDisclosure("Editor's note: this piece was translated with AI."), "Editor's note: this piece was translated with AI.");
+  assert.equal(lib.findDisclosure("This article was written with the help of AI and reviewed by an editor."), "This article was written with the help of AI and reviewed by an editor.");
+  assert.equal(lib.findDisclosure("Editors' note: An earlier version of this article was assisted by an AI engine. This version has been substantially updated by a staff writer."), "Editors' note: An earlier version of this article was assisted by an AI engine. This version has been substantially updated by a staff writer.", "CNET wording");
+  assert.equal(lib.findDisclosure("This article was generated using automation technology and thoroughly edited and fact-checked by an editor on our editorial staff."), "This article was generated using automation technology and thoroughly edited and fact-checked by an editor on our editorial staff.", "Bankrate wording");
+  assert.equal(lib.findDisclosure("We discuss AI disclosure policies in this essay."), null, "mentions are not disclosures");
+  assert.equal(lib.findDisclosure("Disclosure: the author owns shares in Acme."), null, "non-AI disclosures are ignored");
+  assert.equal(lib.findDisclosure(""), null);
+  assert.equal(lib.findDisclosure("AI disclosure: " + "x".repeat(400)), null, "over-long lines are skipped");
+});
+
+test("safeHttpUrl rejects non-http schemes", () => {
+  assert.equal(lib.safeHttpUrl("https://example.com/a"), "https://example.com/a");
+  assert.equal(lib.safeHttpUrl("javascript:alert(1)"), null);
+  assert.equal(lib.safeHttpUrl("data:text/html,hi"), null);
+  assert.equal(lib.safeHttpUrl("/relative"), null);
+  assert.equal(lib.safeHttpUrl(undefined), null);
+});
+
+test("parseYouTubeUrl accepts watch, Shorts, live, embed and youtu.be", () => {
+  const id = "dQw4w9WgXcQ";
+  assert.deepEqual(lib.parseYouTubeUrl(`https://www.youtube.com/watch?v=${id}&t=10`), { id, kind: "watch", canonicalUrl: `https://www.youtube.com/watch?v=${id}` });
+  assert.deepEqual(lib.parseYouTubeUrl(`https://youtube.com/shorts/${id}`), { id, kind: "shorts", canonicalUrl: `https://www.youtube.com/shorts/${id}` });
+  assert.equal(lib.parseYouTubeUrl(`https://youtu.be/${id}?si=abc`).id, id);
+  assert.equal(lib.parseYouTubeUrl(`https://m.youtube.com/watch?v=${id}`).id, id);
+  assert.equal(lib.parseYouTubeUrl(`https://www.youtube.com/live/${id}`).kind, "live");
+  assert.equal(lib.parseYouTubeUrl(`https://www.youtube.com/embed/${id}`).id, id);
+  assert.equal(lib.parseYouTubeUrl("https://www.youtube.com/"), null);
+  assert.equal(lib.parseYouTubeUrl("https://www.youtube.com/watch?v=short"), null);
+  assert.equal(lib.parseYouTubeUrl("https://notyoutube.com/watch?v=" + id), null);
+  assert.equal(lib.parseYouTubeUrl("https://evil.com/youtube.com/watch?v=" + id), null);
+});
+
+test("isRestrictedUrl", () => {
+  assert.equal(lib.isRestrictedUrl("chrome://extensions"), true);
+  assert.equal(lib.isRestrictedUrl("https://chromewebstore.google.com/detail/x"), true);
+  assert.equal(lib.isRestrictedUrl("file:///Users/x/a.html"), true);
+  assert.equal(lib.isRestrictedUrl("https://example.com"), false);
+  assert.equal(lib.isRestrictedUrl(undefined), true);
+});
+
+test("detectC2PA finds manifest stores and distinguishes missing", () => {
+  assert.deepEqual(lib.detectC2PA(img.jpeg({ withC2PA: true })), { format: "jpeg", present: true, how: "JPEG APP11 JUMBF segment" });
+  assert.deepEqual(lib.detectC2PA(img.jpeg()), { format: "jpeg", present: false, how: null });
+  assert.deepEqual(lib.detectC2PA(img.png({ withC2PA: true })), { format: "png", present: true, how: "PNG caBX chunk" });
+  assert.deepEqual(lib.detectC2PA(img.png()), { format: "png", present: false, how: null });
+  assert.deepEqual(lib.detectC2PA(img.webp({ withC2PA: true })), { format: "webp", present: true, how: "WebP C2PA chunk" });
+  assert.deepEqual(lib.detectC2PA(img.webp()), { format: "webp", present: false, how: null });
+  assert.equal(lib.detectC2PA(Buffer.from("not an image")).format, "unknown");
+  assert.equal(lib.detectC2PA(new Uint8Array(0)).format, "unknown");
+});
+
+test("explainPageError maps Chrome errors to guidance", () => {
+  assert.match(lib.explainPageError("Cannot access contents of the page", "https://x.com"), /does not let extensions/);
+  assert.match(lib.explainPageError("anything", "chrome://extensions"), /does not let extensions/);
+  assert.match(lib.explainPageError("No tab with id 5"), /tab closed/);
+  assert.match(lib.explainPageError("weird"), /\(weird\)/);
+});
+
+test("evidence normalizes and sanitizes", () => {
+  const e = lib.evidence({ kind: lib.KIND.PLATFORM, status: lib.STATUS.FOUND, title: "t", sourceUrl: "javascript:x" });
+  assert.equal(e.sourceUrl, null);
+  assert.equal(lib.evidence({}).kind, lib.KIND.UNKNOWN);
+  assert.equal(lib.evidence({ statusText: "Hand-off" }).statusText, "Hand-off");
+});
+
+test("describeSourceType maps IPTC digital source types", () => {
+  assert.equal(lib.describeSourceType("http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia"), "Created by a generative AI model");
+  assert.equal(lib.describeSourceType("http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture"), "Captured with a camera or scanner");
+  assert.equal(lib.describeSourceType("http://example.com/x/custom"), "Source type: custom");
+  assert.equal(lib.describeSourceType(null), null);
+});
+
+const fs = require("fs");
+const path = require("path");
+test("parseYouTubeWatchHtml extracts How-this-was-made entries from fetched HTML", () => {
+  const read = n => fs.readFileSync(path.join(__dirname, "fixtures", n), "utf8");
+  const ai = lib.parseYouTubeWatchHtml(read("youtube-watch-ai.html"));
+  assert.equal(ai.isWatchPage, true); assert.equal(ai.title, "AI fruit videos");
+  assert.equal(ai.entries.length, 1, "duplicate sections collapse");
+  assert.deepEqual(ai.entries[0], { label: "Made with AI", description: "Sounds or visuals were altered or fully generated.", helpUrl: "https://support.google.com/youtube/answer/15447836?hl=en", type: "ai" });
+  const dub = lib.parseYouTubeWatchHtml(read("youtube-watch-dubbed.html"));
+  assert.equal(dub.entries[0].type, "dubbed"); assert.equal(dub.entries[0].label, "Auto-dubbed");
+  const none = lib.parseYouTubeWatchHtml(read("youtube-watch-none.html"));
+  assert.equal(none.isWatchPage, true); assert.equal(none.entries.length, 0);
+  const consent = lib.parseYouTubeWatchHtml(read("youtube-consent.html"));
+  assert.equal(consent.isWatchPage, false);
+  assert.equal(lib.parseYouTubeWatchHtml(null).isWatchPage, false);
+});
+
+test("youTubeEntryType prefers the help-link id over wording", () => {
+  assert.equal(lib.youTubeEntryType("https://support.google.com/youtube/answer/15447836?hl=es", "Hecho con IA", ""), "ai");
+  assert.equal(lib.youTubeEntryType("https://support.google.com/youtube/answer/15569972", "", ""), "dubbed");
+  assert.equal(lib.youTubeEntryType(null, "Altered or synthetic content", ""), "ai");
+  assert.equal(lib.youTubeEntryType(null, "Something else", ""), "other");
+  assert.equal(lib.isSingleUrl("https://youtu.be/dQw4w9WgXcQ"), true);
+  assert.equal(lib.isSingleUrl("see https://youtu.be/dQw4w9WgXcQ"), false);
+});

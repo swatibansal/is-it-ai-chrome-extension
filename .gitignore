@@ -1,0 +1,10 @@
+node_modules/
+*.zip
+.DS_Store
+tests/screenshots/*.png
+!tests/screenshots/.gitkeep
+extension/vendor/
+
+# superseded first prototype, kept locally only
+build.py
+content-evidence/

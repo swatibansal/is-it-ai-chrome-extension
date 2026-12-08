@@ -1,0 +1,247 @@
+// End-to-end: loads extension/ into Chromium and drives the real popup.
+// Screenshots land in tests/screenshots/ as the Chrome test record.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const path = require("path");
+const { serveFixtures, stageExtension, launch, openPopupFor } = require("./harness");
+const img = require("./fixtures/images");
+
+const SHOTS = path.join(__dirname, "screenshots");
+const BUNDLE_BUILT = fs.existsSync(path.join(__dirname, "..", "extension", "vendor", "c2pa_bg.wasm"));
+fs.mkdirSync(SHOTS, { recursive: true });
+let server, origin, context, extId, target;
+
+const cards = (popup, sel = "#results-page") => popup.evaluate(sel => [...document.querySelectorAll(`${sel} .card`)].map(c => ({
+  kind: c.querySelector('[data-field="kind"]').textContent,
+  status: c.querySelector('[data-field="status"]').textContent,
+  title: c.querySelector('[data-field="title"]').textContent,
+  detail: c.querySelector('[data-field="detail"]').textContent,
+  source: c.querySelector('[data-field="source"] a')?.href || c.querySelector('[data-field="source"]').textContent,
+  scope: c.querySelector('[data-field="scope"]').textContent,
+  actions: [...c.querySelectorAll('[data-field="actions"] button')].map(b => b.textContent),
+})), sel);
+// Locator waits avoid eval, which the extension's CSP forbids in popup pages.
+const settle = async popup => {
+  await popup.locator('[aria-busy="true"]').waitFor({ state: "detached" });
+  await popup.locator('[data-status="loading"]').waitFor({ state: "detached" });
+};
+async function shoot(popup, name) { await popup.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true }); }
+
+async function checkPage(url, name) {
+  await target.goto(url);
+  const popup = await openPopupFor(context, extId, target);
+  try {
+  await popup.click("#check-page");
+  await settle(popup);
+  await shoot(popup, name);
+  return await popup.evaluate(() => [...document.querySelectorAll("#results-page .card")].map(c => ({
+    kind: c.querySelector('[data-field="kind"]').textContent,
+    status: c.querySelector('[data-field="status"]').textContent,
+    title: c.querySelector('[data-field="title"]').textContent,
+    detail: c.querySelector('[data-field="detail"]').textContent,
+    source: c.querySelector('[data-field="source"] a')?.href || c.querySelector('[data-field="source"]').textContent,
+    scope: c.querySelector('[data-field="scope"]').textContent,
+  })));
+  } finally { await popup.close(); }
+}
+
+test.before(async () => {
+  ({ server, origin } = await serveFixtures());
+  const extDir = stageExtension(path.resolve(__dirname, "..", "extension"));
+  ({ context, extId } = await launch(extDir));
+  await context.route(/^https:\/\/(www\.)?youtube\.com\/.*/, (route, req) => {
+    const u = req.url();
+    const fx = u.includes("/shorts/") ? "youtube-shorts.html" : u.includes("nodisc") ? "youtube-no-disclosure.html"
+      : u.includes("dubbed") ? "youtube-autodubbed.html" : u.includes("legacy") ? "youtube-legacy-label.html"
+      : u.includes("spanish") ? "youtube-es.html"
+      : u.includes("linkai") ? "youtube-watch-ai.html" : u.includes("linkdub") ? "youtube-watch-dubbed.html"
+      : u.includes("linknone") ? "youtube-watch-none.html" : u.includes("consent0") ? "youtube-consent.html" : "youtube-with-disclosure.html";
+    route.fulfill({ status: 200, contentType: "text/html", body: fs.readFileSync(path.join(__dirname, "fixtures", fx), "utf8") });
+  });
+  target = await context.newPage();
+});
+test.after(async () => { await context?.close(); server?.close(); });
+
+test("blog with author evidence and a disclosure", async () => {
+  const r = await checkPage(`${origin}/blog-with-author.html`, "page-blog-with-author");
+  assert.equal(r.length, 2);
+  assert.equal(r[0].kind, "Attribution"); assert.equal(r[0].status, "Found");
+  assert.match(r[0].title, /Jane Writer/); assert.equal(r[0].source, "https://example.com/people/jane");
+  assert.match(r[0].detail, /rel=author/);
+  assert.equal(r[1].kind, "Platform disclosure"); assert.equal(r[1].status, "Found");
+  assert.match(r[1].detail, /Drafted with help from an AI assistant/);
+  assert.equal(r[1].source, `${origin}/blog-with-author.html`);
+  assert.match(r[1].scope, /whole article/i);
+});
+
+test("blog with JSON-LD author only and a self-describing disclosure", async () => {
+  const r = await checkPage(`${origin}/blog-jsonld-only.html`, "page-blog-jsonld");
+  assert.match(r[0].title, /Sam Reporter/); assert.match(r[0].detail, /JSON-LD NewsArticle/);
+  assert.equal(r[0].source, "https://example.org/staff/sam");
+  assert.equal(r[1].status, "Found"); assert.match(r[1].detail, /generated using AI/);
+});
+
+test("blog without author evidence or disclosure", async () => {
+  const r = await checkPage(`${origin}/blog-no-author.html`, "page-blog-no-author");
+  assert.equal(r[0].kind, "Attribution"); assert.equal(r[0].status, "Not found"); assert.match(r[0].title, /Authorship unknown/);
+  assert.equal(r[1].kind, "Unknown"); assert.equal(r[1].status, "Not found");
+  assert.match(r[1].detail, /not evidence of human-only authorship/);
+});
+
+test("blog with article images: credentials found in one image, AI badge beside byline", async () => {
+  const r = await checkPage(`${origin}/blog-with-images.html`, "page-blog-images");
+  assert.equal(r[0].kind, "Attribution"); assert.match(r[0].title, /Pat Photographer/);
+  assert.equal(r[1].kind, "Platform disclosure"); assert.match(r[1].title, /AI badge/); assert.match(r[1].detail, /produced with AI assistance/);
+  assert.equal(r[2].kind, "Unknown"); assert.equal(r[2].status, "Not found");
+  const signed = r.find(c => c.title.includes("Content Credentials embedded in an article image"));
+  assert.ok(signed, "signed image card"); assert.equal(signed.status, "Present, unverified"); assert.equal(signed.source, `${origin}/img/signed.jpg`);
+  assert.equal(r.filter(c => c.kind === "Signed provenance").length, 1, "only the signed image gets a card; the tiny icon is skipped");
+});
+
+test("blog with a generic staff byline and almost no readable text", async () => {
+  const r = await checkPage(`${origin}/blog-staff-byline.html`, "page-blog-staff");
+  assert.equal(r[0].kind, "Attribution"); assert.equal(r[0].status, "Weak"); assert.match(r[0].detail, /generic byline/);
+  assert.equal(r[1].status, "Could not check"); assert.match(r[1].title, /characters of this page were readable/);
+});
+
+test("YouTube watch page with a Made with AI label in the collapsed description", async () => {
+  const r = await checkPage("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "page-youtube-disclosure");
+  assert.equal(r.length, 1);
+  assert.equal(r[0].kind, "Platform disclosure"); assert.equal(r[0].status, "Found");
+  assert.equal(r[0].title, "YouTube label: Made with AI");
+  assert.match(r[0].detail, /Sounds or visuals were altered or fully generated/);
+  assert.equal(r[0].source, "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  assert.match(r[0].scope, /whole video/i);
+});
+
+test("YouTube Shorts page with the label in the hidden description panel", async () => {
+  const r = await checkPage("https://www.youtube.com/shorts/abcdefghijk", "page-youtube-shorts");
+  assert.equal(r[0].title, "YouTube label: Made with AI"); assert.equal(r[0].status, "Found");
+  assert.equal(r[0].source, "https://www.youtube.com/shorts/abcdefghijk"); assert.match(r[0].scope, /whole Short/i);
+});
+
+test("YouTube auto-dubbed entry is scoped to dubbed audio, not the video", async () => {
+  const r = await checkPage("https://www.youtube.com/watch?v=dubbed00000", "page-youtube-dubbed");
+  assert.equal(r.length, 1, "duplicate rendered sections collapse to one card");
+  assert.equal(r[0].title, "YouTube label: Auto-dubbed"); assert.equal(r[0].status, "Found");
+  assert.match(r[0].scope, /Audio tracks in some languages only/);
+});
+
+test("YouTube legacy visible marker still counts", async () => {
+  const r = await checkPage("https://www.youtube.com/watch?v=legacy00000", "page-youtube-legacy");
+  assert.equal(r[0].status, "Found"); assert.match(r[0].detail, /Altered or synthetic content/);
+});
+
+test("YouTube page with no label anywhere in the description", async () => {
+  const r = await checkPage("https://www.youtube.com/watch?v=nodisc00000", "page-youtube-none");
+  assert.equal(r[0].kind, "Unknown"); assert.equal(r[0].status, "Not found");
+  assert.match(r[0].title, /No “How this was made” label/); assert.match(r[0].detail, /including in the collapsed part/);
+});
+
+test("restricted browser page is explained, not swallowed", async () => {
+  const r = await checkPage("chrome://version/", "page-restricted");
+  assert.equal(r[0].status, "Could not check"); assert.match(r[0].detail, /does not let extensions read this page/);
+});
+
+test("YouTube label in another locale is recognised through the help link", async () => {
+  const r = await checkPage("https://www.youtube.com/watch?v=spanish0000", "page-youtube-es");
+  assert.equal(r.length, 1); assert.equal(r[0].status, "Found");
+  assert.equal(r[0].title, "YouTube label: Hecho con IA"); assert.match(r[0].scope, /whole video/i);
+});
+
+test("link tab: YouTube links are fetched and their labels read without opening a tab", async () => {
+  const popup = await openPopupFor(context, extId, target);
+  await popup.click("#tab-link");
+  const check = async url => { await popup.fill("#link-input", url); await popup.click("#check-link"); await settle(popup); return cards(popup, "#results-link"); };
+  let r = await check("https://youtu.be/linkai00000?si=x");
+  assert.equal(r[0].kind, "Attribution"); assert.match(r[0].title, /^Video: AI fruit videos/);
+  assert.equal(r[1].title, "YouTube label: Made with AI"); assert.equal(r[1].status, "Found"); assert.match(r[1].scope, /whole video/i);
+  assert.ok(r[1].actions.includes("Open video"), JSON.stringify(r[1].actions));
+  await shoot(popup, "link-youtube-made-with-ai");
+  r = await check("https://www.youtube.com/shorts/linkdub0000");
+  assert.equal(r[1].title, "YouTube label: Auto-dubbed"); assert.match(r[1].scope, /Audio tracks/);
+  r = await check("https://www.youtube.com/watch?v=linknone000");
+  assert.equal(r[1].kind, "Unknown"); assert.equal(r[1].status, "Not found"); assert.match(r[1].title, /No “How this was made” label/);
+  r = await check("https://www.youtube.com/watch?v=consent0000");
+  assert.equal(r[0].status, "Could not check"); assert.match(r[0].title, /did not return the video page/); assert.deepEqual(r[0].actions, ["Open video in a new tab"]);
+  r = await check("https://example.com/post");
+  assert.match(r[0].title, /Only YouTube links/); assert.deepEqual(r[0].actions, ["Open in a new tab"]);
+  r = await check("just some words");
+  assert.match(r[0].title, /not a web link/);
+  await popup.fill("#link-input", "");
+  await popup.press("#link-input", "Enter");
+  r = await cards(popup, "#results-link"); assert.match(r[0].title, /Nothing to check/);
+  await popup.close();
+});
+
+test("image: embedded credentials, missing credentials, unknown format", async () => {
+  const popup = await openPopupFor(context, extId, target);
+  await popup.click("#tab-image");
+  const upload = (name, buffer) => popup.setInputFiles("#image-input", { name, mimeType: "application/octet-stream", buffer });
+  // The synthetic JPEG carries a stub JUMBF box: presence detection sees it, but the real verifier
+  // (when built) cannot parse a manifest from it and must say so rather than "present, unverified".
+  await upload("signed.jpg", img.jpeg({ withC2PA: true })); await settle(popup);
+  let r = await cards(popup, "#results-image");
+  if (BUNDLE_BUILT) {
+    assert.equal(r[0].status, "Invalid"); assert.match(r[0].title, /container is unreadable/); assert.match(r[0].detail, /JPEG APP11/);
+  } else {
+    assert.equal(r[0].kind, "Signed provenance"); assert.equal(r[0].status, "Present, unverified"); assert.match(r[0].detail, /JPEG APP11/);
+  }
+  assert.deepEqual(r[0].actions, []);
+  assert.match(r[1].detail, /does not upload your file/); assert.deepEqual(r[1].actions, ["Open Content Credentials Verify"]);
+  assert.equal(r[1].status, "Hand-off");
+  await shoot(popup, "image-credentials-present");
+  await upload("plain.png", img.png()); await settle(popup);
+  r = await cards(popup, "#results-image");
+  assert.equal(r[0].kind, "Unknown"); assert.equal(r[0].status, "Not found"); assert.match(r[0].title, /No Content Credentials/);
+  await shoot(popup, "image-credentials-missing");
+  await upload("notes.txt", Buffer.from("hello")); await settle(popup);
+  r = await cards(popup, "#results-image");
+  assert.equal(r[0].status, "Could not check"); assert.match(r[0].title, /Unrecognised image format/);
+  const [opened] = await Promise.all([context.waitForEvent("page"), popup.click('#results-image [data-field="actions"] button')]);
+  // Tabs opened via chrome.tabs.create bypass Playwright routing, so this hits the real site,
+  // which currently redirects contentcredentials.org/verify to c2pa.org/verify.
+  await opened.waitForLoadState();
+  assert.match(opened.url(), /^https:\/\/(contentcredentials\.org|c2pa\.org)\/verify/);
+  await opened.close();
+  await popup.close();
+});
+
+test("image: real C2PA files are verified locally (valid, invalid, none)", { skip: !BUNDLE_BUILT && "run npm run build:c2pa first" }, async () => {
+  const popup = await openPopupFor(context, extId, target);
+  await popup.click("#tab-image");
+  const fx = name => ({ name, mimeType: "image/jpeg", buffer: fs.readFileSync(path.join(__dirname, "fixtures", "c2pa", name)) });
+  await popup.setInputFiles("#image-input", fx("C.jpg")); await settle(popup);
+  let r = await cards(popup, "#results-image");
+  assert.equal(r[0].kind, "Signed provenance"); assert.match(r[0].status, /^Valid/); assert.match(r[0].title, /signed by/);
+  assert.ok(r.some(c => /Recorded creation and editing steps|recorded generative AI use/.test(c.title)), JSON.stringify(r));
+  await shoot(popup, "image-verified-valid");
+  await popup.setInputFiles("#image-input", fx("E-sig-CA.jpg")); await settle(popup);
+  r = await cards(popup, "#results-image");
+  assert.equal(r[0].status, "Invalid"); assert.match(r[0].title, /invalid/);
+  await shoot(popup, "image-verified-invalid");
+  await popup.setInputFiles("#image-input", fx("no_manifest.jpg")); await settle(popup);
+  r = await cards(popup, "#results-image");
+  assert.equal(r[0].status, "Not found"); assert.match(r[0].title, /No Content Credentials/);
+  await popup.close();
+});
+
+test("tabs are keyboard accessible and remembered", async () => {
+  const popup = await openPopupFor(context, extId, target);
+  await popup.focus("#tab-page");
+  await popup.keyboard.press("ArrowRight");
+  assert.equal(await popup.getAttribute("#tab-link", "aria-selected"), "true");
+  assert.equal(await popup.isHidden("#panel-page"), true);
+  await popup.keyboard.press("Home");
+  assert.equal(await popup.getAttribute("#tab-page", "aria-selected"), "true");
+  await popup.keyboard.press("End");
+  assert.equal(await popup.getAttribute("#tab-image", "aria-selected"), "true");
+  await popup.reload();
+  assert.equal(await popup.getAttribute("#tab-image", "aria-selected"), "true");
+  await popup.click("#tab-page");
+  await shoot(popup, "popup-initial");
+  await popup.emulateMedia({ colorScheme: "dark" });
+  await shoot(popup, "popup-initial-dark");
+  await popup.close();
+});

@@ -1,0 +1,315 @@
+// Pure helpers shared by the popup and the unit tests. No DOM, no chrome.* access.
+// Loaded as a classic script in popup.html and via require() in Node tests.
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  else root.ContentEvidence = api;
+})(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
+
+  /** Evidence labels from the product rules. A byline is an attribution, not AI-use evidence. */
+  const KIND = Object.freeze({
+    SIGNED: "Signed provenance",
+    PLATFORM: "Platform disclosure",
+    DETECTOR: "Detector signal",
+    UNKNOWN: "Unknown",
+    ATTRIBUTION: "Attribution",
+  });
+
+  /** Status of a check: what we found, what was missing, what could not be checked. */
+  const STATUS = Object.freeze({
+    FOUND: "found",
+    MISSING: "missing",
+    INVALID: "invalid",
+    UNAVAILABLE: "unavailable",
+  });
+
+  const MAX_LINE = 300;
+
+  // Explicit, labelled disclosures only. No sentence-level verdicts, no scores.
+  const LABELLED = /^(?:ai|a\.i\.|generative ai|ai[- ]use|ai[- ]usage|ai[- ]assistance|ai[- ]content|ai[- ]transparency)\s*(?:disclosure|statement|notice|note)\s*[:\-–—]\s*\S/i;
+  const DISCLOSURE_LABEL = /^(?:disclosure|editors?'?s?'? note|transparency note|note from the editors?)\s*[:\-–—]\s*.*\b(?:ai|artificial intelligence|machine[- ]generated|automation technology|automated|large language model|llm|chatgpt|gemini|claude|copilot|midjourney|dall[- ]?e|stable diffusion)\b/i;
+  const SELF_DESCRIBING = /\b(?:this (?:article|post|story|text|piece|content|image|video|audio|transcript|summary)|portions? of this (?:article|post|story|content))\b[^.]{0,120}\b(?:(?:was|were|has been|have been|is|are)\s+(?:partly\s+|partially\s+|wholly\s+|entirely\s+)?(?:written|generated|created|produced|drafted|composed|translated|summari[sz]ed|edited|made|assisted)\s+(?:with|using|by)\b[^.]{0,60}\b(?:ai|artificial intelligence|automation technology|a large language model|an? llm|chatgpt|gemini|claude|copilot|generative|natural language generation)|ai[- ](?:generated|assisted|written|produced|created|translated))/i;
+
+  /** Returns the first explicit AI-use disclosure line in `text`, or null. */
+  function findDisclosure(text) {
+    if (typeof text !== "string" || !text) return null;
+    const lines = text.split(/\r?\n+/).map(l => l.trim()).filter(l => l && l.length <= MAX_LINE);
+    for (const line of lines) {
+      if (LABELLED.test(line) || DISCLOSURE_LABEL.test(line)) return line;
+    }
+    for (const line of lines) {
+      if (SELF_DESCRIBING.test(line)) return line;
+    }
+    return null;
+  }
+
+  /** Accepts http(s) URLs only. Anything else (javascript:, data:, relative) is rejected. */
+  function safeHttpUrl(value) {
+    if (typeof value !== "string") return null;
+    try {
+      const u = new URL(value.trim());
+      return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
+    } catch {
+      return null;
+    }
+  }
+
+  const YT_ID = /^[A-Za-z0-9_-]{11}$/;
+
+  /**
+   * Parses a YouTube watch, Shorts, live, embed or youtu.be URL.
+   * Returns { id, kind: "watch"|"shorts"|"live", canonicalUrl } or null.
+   */
+  function parseYouTubeUrl(value) {
+    const href = safeHttpUrl(value);
+    if (!href) return null;
+    const u = new URL(href);
+    const host = u.hostname.replace(/^www\.|^m\.|^music\./, "");
+    let id = null, kind = "watch";
+    if (host === "youtu.be") {
+      id = u.pathname.split("/")[1] || null;
+    } else if (host === "youtube.com" || host === "youtube-nocookie.com") {
+      const parts = u.pathname.split("/").filter(Boolean);
+      if (parts[0] === "watch") id = u.searchParams.get("v");
+      else if (parts[0] === "shorts") { id = parts[1]; kind = "shorts"; }
+      else if (parts[0] === "live") { id = parts[1]; kind = "live"; }
+      else if (parts[0] === "embed" || parts[0] === "v") id = parts[1];
+    } else {
+      return null;
+    }
+    if (!id || !YT_ID.test(id)) return null;
+    const canonicalUrl = kind === "shorts"
+      ? `https://www.youtube.com/shorts/${id}`
+      : `https://www.youtube.com/watch?v=${id}`;
+    return { id, kind, canonicalUrl };
+  }
+
+  /** True when the trimmed input is exactly one http(s) URL. */
+  function isSingleUrl(text) {
+    const t = (text || "").trim();
+    return !/\s/.test(t) && safeHttpUrl(t) !== null;
+  }
+
+  // YouTube's "Learn more" links identify "How this was made" entries in every language.
+  const YT_HELP_TYPES = { "15447836": "ai", "15569972": "dubbed" };
+  function youTubeEntryType(helpUrl, label, description) {
+    const m = /support\.google\.com\/youtube\/answer\/(\d+)/i.exec(helpUrl || "");
+    if (m) return YT_HELP_TYPES[m[1]] || "other";
+    const t = `${label || ""} ${description || ""}`;
+    if (/made with ai|altered or synthetic|significant ai|ai-generated|synthetic content/i.test(t)) return "ai";
+    if (/auto-dubbed|automatically generated|auto-generated/i.test(t)) return "dubbed";
+    return "other";
+  }
+
+  /**
+   * Parses the HTML of a YouTube watch page (as fetched, not rendered) and extracts the
+   * "How this was made" entries from the embedded ytInitialData JSON.
+   * @returns {{ isWatchPage: boolean, title: string|null, entries: Array<{label,description,helpUrl,type}> }}
+   */
+  function parseYouTubeWatchHtml(html) {
+    const out = { isWatchPage: false, title: null, entries: [] };
+    if (typeof html !== "string") return out;
+    out.isWatchPage = html.includes("ytInitialData") && /"videoDetails"|"videoPrimaryInfoRenderer"|"videoDescriptionHeaderRenderer"|ytd-watch/i.test(html);
+    const t = /<title>([^<]*)<\/title>/i.exec(html);
+    if (t) out.title = t[1].replace(/\s*-\s*YouTube\s*$/i, "").trim() || null;
+    const KEY = '"howThisWasMadeSectionViewModel":';
+    let i = html.indexOf(KEY);
+    const seen = new Set();
+    while (i >= 0) {
+      const open = html.indexOf("{", i);
+      let depth = 0, j = open, inStr = false, esc = false;
+      for (; j < html.length; j++) {
+        const c = html[j];
+        if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
+        if (c === '"') inStr = true;
+        else if (c === "{") depth++;
+        else if (c === "}") { depth--; if (!depth) break; }
+      }
+      let obj = null;
+      try { obj = JSON.parse(html.slice(open, j + 1)); } catch { obj = null; }
+      if (obj) {
+        const items = Array.isArray(obj.items) ? obj.items : [obj];
+        for (const item of items) {
+          const label = item.bodyHeader?.content || item.header?.content || null;
+          const body = item.bodyText?.content || item.body?.content || "";
+          const urls = JSON.stringify(item).match(/\/\/support\.google\.com\/youtube\/answer\/\d+[^"\\]*/g) || [];
+          const helpUrl = urls.length ? "https:" + urls[0] : null;
+          // The "Learn more" link text is marked by a command run; cut it off by index, not by wording.
+          const run = (item.bodyText?.commandRuns || []).find(r => Number.isInteger(r.startIndex));
+          const description = (run && run.startIndex > 0 && run.startIndex + (run.length || 0) >= body.length - 1
+            ? body.slice(0, run.startIndex) : body).trim();
+          if (!label && !description) continue;
+          const key = `${label}|${description}`.toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+          out.entries.push({ label: label || description, description: label ? description : "", helpUrl, type: youTubeEntryType(helpUrl, label, description) });
+        }
+      }
+      i = html.indexOf(KEY, j > i ? j : i + KEY.length);
+    }
+    return out;
+  }
+
+  /** Pages Chrome never lets extensions read. */
+  function isRestrictedUrl(url) {
+    if (!url) return true;
+    return /^(chrome|chrome-extension|chrome-untrusted|edge|about|devtools|view-source|file):/i.test(url)
+      || /^https:\/\/chromewebstore\.google\.com\//i.test(url)
+      || /^https:\/\/chrome\.google\.com\/webstore/i.test(url);
+  }
+
+  // ---- Content Credentials (C2PA) container detection -----------------------------
+  // We only detect whether a C2PA manifest store is embedded. We do not validate
+  // signatures locally, so the result is "present, not validated" or "missing".
+
+  function ascii(bytes, start, len) {
+    let s = "";
+    for (let i = start; i < start + len && i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return s;
+  }
+  function be32(b, i) { return ((b[i] << 24) >>> 0) + (b[i + 1] << 16) + (b[i + 2] << 8) + b[i + 3]; }
+  function le32(b, i) { return b[i] + (b[i + 1] << 8) + (b[i + 2] << 16) + ((b[i + 3] << 24) >>> 0); }
+
+  function sniffFormat(b) {
+    if (b.length >= 3 && b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF) return "jpeg";
+    if (b.length >= 8 && ascii(b, 1, 3) === "PNG" && b[0] === 0x89) return "png";
+    if (b.length >= 12 && ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 4) === "WEBP") return "webp";
+    if (b.length >= 12 && ascii(b, 4, 4) === "ftyp") return "bmff"; // HEIC/AVIF/MP4
+    if (b.length >= 12 && ascii(b, 0, 4) === "GIF8") return "gif";
+    return "unknown";
+  }
+
+  /**
+   * Scans image bytes for an embedded C2PA manifest store.
+   * @param {Uint8Array} bytes
+   * @returns {{ format: string, present: boolean, how: string|null }}
+   */
+  function detectC2PA(bytes) {
+    const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const format = sniffFormat(b);
+
+    if (format === "jpeg") {
+      // Walk marker segments. C2PA lives in APP11 (0xFFEB) JUMBF boxes labelled "c2pa".
+      let i = 2;
+      while (i + 4 <= b.length && b[i] === 0xFF) {
+        const marker = b[i + 1];
+        if (marker === 0xD8 || (marker >= 0xD0 && marker <= 0xD7) || marker === 0x01) { i += 2; continue; }
+        if (marker === 0xDA || marker === 0xD9) break; // start of scan / end
+        const len = (b[i + 2] << 8) + b[i + 3];
+        if (len < 2) break;
+        if (marker === 0xEB) {
+          const seg = ascii(b, i + 4, Math.min(len - 2, 64));
+          if (seg.startsWith("JP") && /c2pa|jumb/i.test(ascii(b, i + 4, Math.min(len - 2, 4096)))) {
+            return { format, present: true, how: "JPEG APP11 JUMBF segment" };
+          }
+        }
+        i += 2 + len;
+      }
+      return { format, present: false, how: null };
+    }
+
+    if (format === "png") {
+      let i = 8;
+      while (i + 8 <= b.length) {
+        const len = be32(b, i);
+        const type = ascii(b, i + 4, 4);
+        if (type === "caBX") return { format, present: true, how: "PNG caBX chunk" };
+        if (type === "IEND") break;
+        i += 12 + len;
+      }
+      return { format, present: false, how: null };
+    }
+
+    if (format === "webp") {
+      let i = 12;
+      while (i + 8 <= b.length) {
+        const type = ascii(b, i, 4);
+        const len = le32(b, i + 4);
+        if (type === "C2PA") return { format, present: true, how: "WebP C2PA chunk" };
+        i += 8 + len + (len & 1);
+      }
+      return { format, present: false, how: null };
+    }
+
+    if (format === "bmff") {
+      let i = 0;
+      while (i + 8 <= b.length) {
+        let size = be32(b, i);
+        const type = ascii(b, i + 4, 4);
+        if (type === "uuid" && size >= 24) {
+          // C2PA uuid box: d8fec3d6-1b0e-483c-9297-5828877ec481
+          const uuid = Array.from(b.slice(i + 8, i + 24)).map(x => x.toString(16).padStart(2, "0")).join("");
+          if (uuid === "d8fec3d61b0e483c92975828877ec481") return { format, present: true, how: "BMFF C2PA uuid box" };
+        }
+        if (size === 1) size = Number((BigInt(be32(b, i + 8)) << 32n) | BigInt(be32(b, i + 12)));
+        if (size === 0 || size < 8) break;
+        i += size;
+      }
+      return { format, present: false, how: null };
+    }
+
+    return { format, present: false, how: null };
+  }
+
+  /** Human wording for IPTC / C2PA digitalSourceType URIs recorded in C2PA actions. */
+  const SOURCE_TYPES = {
+    trainedAlgorithmicMedia: "Created by a generative AI model",
+    compositeWithTrainedAlgorithmicMedia: "Composite that includes AI-generated media",
+    algorithmicMedia: "Created by an algorithm (not trained on data)",
+    digitalCapture: "Captured with a camera or scanner",
+    computationalCapture: "Captured with computational photography",
+    negativeFilm: "Scanned from film",
+    positiveFilm: "Scanned from a slide or transparency",
+    print: "Scanned from a print",
+    humanEdits: "Edited by a person",
+    compositeCapture: "Composite of captured images",
+    compositeSynthetic: "Composite of synthetic elements",
+    digitalCreation: "Created digitally by a person",
+    digitalArt: "Digital art created by a person",
+    virtualRecording: "Recorded in a virtual environment",
+    trainedAlgorithmicData: "Data produced by a model",
+    screenCapture: "Screen capture",
+    empty: "Not stated",
+  };
+  function describeSourceType(uri) {
+    if (!uri) return null;
+    const key = String(uri).split("/").pop();
+    return SOURCE_TYPES[key] || `Source type: ${key}`;
+  }
+
+  /** Builds a normalized evidence card. */
+  function evidence({ kind, status, statusText, title, detail, sourceLabel, sourceUrl, scope }) {
+    return {
+      kind: kind || KIND.UNKNOWN,
+      status: status || STATUS.UNAVAILABLE,
+      statusText: statusText || "",
+      title: title || "",
+      detail: detail || "",
+      sourceLabel: sourceLabel || "",
+      sourceUrl: safeHttpUrl(sourceUrl) || null,
+      scope: scope || "",
+    };
+  }
+
+  /** Maps a chrome.scripting / chrome.tabs error to a user-facing explanation. */
+  function explainPageError(message, url) {
+    const m = String(message || "");
+    if ((url && isRestrictedUrl(url)) || /cannot access|must request permission|chrome:\/\/|extensions gallery|cannot be scripted/i.test(m)) {
+      return "Chrome does not let extensions read this page (browser, Web Store, or local file pages). Open a regular web page and try again.";
+    }
+    if (/no tab with id|cannot find|tab was closed/i.test(m)) {
+      return "The tab closed before the check finished. Reopen the page and try again.";
+    }
+    if (/frame was removed|no frame with id/i.test(m)) {
+      return "The page was still loading or navigated away. Wait for it to finish loading and try again.";
+    }
+    return "The page could not be checked" + (m ? ` (${m}).` : ".") + " Reload the page and try again.";
+  }
+
+  return {
+    KIND, STATUS, MAX_LINE,
+    findDisclosure, safeHttpUrl, parseYouTubeUrl, isSingleUrl, isRestrictedUrl, youTubeEntryType, parseYouTubeWatchHtml,
+    detectC2PA, sniffFormat, describeSourceType, evidence, explainPageError,
+  };
+});
