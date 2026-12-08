@@ -59,6 +59,13 @@ test.before(async () => {
       : u.includes("linknone") ? "youtube-watch-none.html" : u.includes("consent0") ? "youtube-consent.html" : "youtube-with-disclosure.html";
     route.fulfill({ status: 200, contentType: "text/html", body: fs.readFileSync(path.join(__dirname, "fixtures", fx), "utf8") });
   });
+  // Social platforms are served from fixtures too; the real sites need a login.
+  await context.route(/^https:\/\/(www\.)?(instagram\.com|tiktok\.com|x\.com)\/.*/, (route, req) => {
+    const u = req.url();
+    const fx = u.includes("instagram.com/reel/aiinfo") ? "instagram-reel-ai-info.html" : u.includes("instagram.com/reel/plain") ? "instagram-reel-none.html"
+      : u.includes("instagram.com/") ? "instagram-login-wall.html" : u.includes("tiktok.com/") ? "tiktok-video-creator-label.html" : "x-post.html";
+    route.fulfill({ status: 200, contentType: "text/html", body: fs.readFileSync(path.join(__dirname, "fixtures", fx), "utf8") });
+  });
   target = await context.newPage();
 });
 test.after(async () => { await context?.close(); server?.close(); });
@@ -137,6 +144,46 @@ test("YouTube page with no label anywhere in the description", async () => {
   const r = await checkPage("https://www.youtube.com/watch?v=nodisc00000", "page-youtube-none");
   assert.equal(r[0].kind, "Unknown"); assert.equal(r[0].status, "Not found");
   assert.match(r[0].title, /No “How this was made” label/); assert.match(r[0].detail, /including in the collapsed part/);
+});
+
+test("Instagram reel with an AI info label: account from the post header, label and sheet quoted", async () => {
+  const r = await checkPage("https://www.instagram.com/reel/aiinfo12345/", "page-instagram-ai-info");
+  assert.equal(r[0].kind, "Attribution"); assert.match(r[0].title, /Instagram account: @rajphotoeditingmuchmore/);
+  assert.equal(r[0].source, "https://www.instagram.com/rajphotoeditingmuchmore/");
+  assert.equal(r[1].kind, "Platform disclosure"); assert.equal(r[1].status, "Found"); assert.equal(r[1].title, "Instagram label: AI info");
+  assert.match(r[1].detail, /labeled this content as made with AI/); assert.match(r[1].scope, /This reel/);
+});
+
+test("Instagram reel without a label says where the label would be and offers a diagnostic", async () => {
+  const r = await checkPage("https://www.instagram.com/reel/plain123456/", "page-instagram-none");
+  assert.match(r[0].title, /@palakarrora1995/);
+  assert.equal(r[1].status, "Not found"); assert.match(r[1].title, /No Instagram AI label/); assert.match(r[1].detail, /beside the username/);
+  const popup = await openPopupFor(context, extId, target);
+  await popup.click("#check-page"); await settle(popup);
+  const actions = (await cards(popup, "#results-page"))[1].actions;
+  assert.deepEqual(actions, ["Copy page diagnostic"]);
+  await popup.click('#results-page .card:nth-child(2) [data-field="actions"] button');
+  await popup.waitForTimeout(500);
+  assert.match(await popup.textContent('#results-page .card:nth-child(2) [data-field="actions"] button'), /Diagnostic copied|Could not copy/);
+  await popup.close();
+});
+
+test("Instagram login wall is reported instead of a false negative", async () => {
+  const r = await checkPage("https://www.instagram.com/reel/wall1234567/", "page-instagram-wall");
+  assert.equal(r.length, 1); assert.equal(r[0].status, "Could not check"); assert.match(r[0].title, /login screen/);
+});
+
+test("TikTok video with a creator label: handle from the URL, label read from the page", async () => {
+  const r = await checkPage("https://www.tiktok.com/@fruitdrama/video/7300000000000000000", "page-tiktok-label");
+  assert.match(r[0].title, /TikTok account: @fruitdrama/); assert.equal(r[0].source, "https://www.tiktok.com/@fruitdrama");
+  assert.equal(r[1].title, "TikTok label: Creator labeled as AI-generated"); assert.equal(r[1].status, "Found"); assert.match(r[1].scope, /This video/);
+});
+
+test("X post: account from the URL, no label system, creator's caption disclosure still found", async () => {
+  const r = await checkPage("https://x.com/someone/status/1234567890", "page-x-post");
+  assert.match(r[0].title, /X account: Some One \(@someone\)|X account: @someone/);
+  assert.equal(r[1].status, "No label system"); assert.match(r[1].detail, /does not label/);
+  assert.equal(r[2].title, "Creator's disclosure in the caption"); assert.match(r[2].detail, /generated with Sora/);
 });
 
 test("restricted browser page is explained, not swallowed", async () => {

@@ -3,7 +3,7 @@
 // The value of this last expression is what executeScript hands back to the popup.
 (() => {
   "use strict";
-  const { findDisclosure, parseYouTubeUrl, youTubeEntryType } = self.ContentEvidence;
+  const { findDisclosure, parseYouTubeUrl, youTubeEntryType, detectPlatform, platformById } = self.ContentEvidence;
   const text = el => (el?.innerText || el?.textContent || "").trim();
   const clip = (s, n = 200) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
@@ -73,6 +73,74 @@
       entries: uniqueEntries,
       legacyMarker,
       descriptionLoaded,
+    };
+  }
+
+  // ---- Social and video platforms ----------------------------------------------------
+  // Labels such as Instagram's "AI info" or TikTok's "AI-generated" only exist in the logged-in DOM.
+  // We search visible text nodes and common attributes for the platform's wording, scoped to the
+  // post container when one can be found, and quote the explanation sheet if it is open.
+  const platform = detectPlatform(location.href);
+  if (platform) {
+    const def = platformById(platform.id);
+    const NAV = /^\/(?:explore|reels?|direct|accounts|stories|about|legal|privacy|terms|help|developers|press|api|jobs|locations|login|signup|home|search|following|foryou|live|upload|messages|notifications|settings|i|home|compose|tag|discover|business|feed|mynetwork|jobs|watch|marketplace|groups|gaming|bookmarks|friends|events|memories|saved|pages|recent)(?:\/|$)/i;
+    const container = document.querySelector("article, main [role='dialog'], main, [role='main']") || document.body;
+
+    // Attribution: handle from the URL, else the first profile-shaped link in the post header.
+    let handle = platform.handle, profileUrl = handle ? `${location.origin}/${platform.id === "tiktok" || platform.id === "threads" ? "@" : ""}${handle}` : null, displayName = null, via = handle ? "the post URL" : null;
+    if (!handle) {
+      const header = container.querySelector("header") || container;
+      for (const a of header.querySelectorAll("a[href]")) {
+        const path = (() => { try { return new URL(a.href).pathname; } catch { return ""; } })();
+        if (/^\/[A-Za-z0-9_.-]+\/?$/.test(path) && !NAV.test(path) && text(a)) { handle = path.replace(/\//g, ""); profileUrl = a.href; displayName = clip(text(a), 80); via = "the profile link on the post"; break; }
+        if (/^\/@[A-Za-z0-9_.-]+\/?$/.test(path) && text(a)) { handle = path.replace(/\/|@/g, ""); profileUrl = a.href; displayName = clip(text(a), 80); via = "the profile link on the post"; break; }
+      }
+    }
+    if (!displayName) {
+      const og = document.querySelector('meta[property="og:title"]')?.content || "";
+      const m = /^(.+?) (?:on|\(@)/.exec(og); if (m) displayName = clip(m[1], 80);
+    }
+
+    // Labels: exact chip text in visible elements, plus explanation-sheet sentences, plus attributes.
+    const labels = [];
+    if (def.chip) {
+      const seen = new Set();
+      const push = (quote, via, scope) => { const k = quote.toLowerCase(); if (!seen.has(k) && labels.length < 6) { seen.add(k); labels.push({ quote: clip(quote, 240), via, scope }); } };
+      const roots = [container, document.body];
+      for (const root of roots) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const t = n.textContent.trim().replace(/\s+/g, " ");
+          if (!t || t.length > 400) continue;
+          const el = n.parentElement; if (!el || !el.offsetParent && el.tagName !== "BODY") continue;
+          if (def.chip.test(t)) push(t, "label shown on the post", root === container ? "post" : "page");
+          else if (def.sheet && def.sheet.test(t) && t.length <= 300 && t.split(" ").length >= 3) push(t, "platform explanation text", root === container ? "post" : "page");
+        }
+        if (labels.length) break;
+      }
+      if (!labels.length) {
+        for (const el of container.querySelectorAll("[aria-label], [title], img[alt], svg[aria-label]")) {
+          const v = el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("alt") || "";
+          if (def.chip.test(v.trim()) || (def.sheet && def.sheet.test(v) && v.length <= 300)) push(v.trim(), "accessibility label on the post", "post");
+        }
+      }
+    }
+
+    // Caption disclosure written by the creator (e.g. "#ai" alone does not count; needs an explicit statement).
+    const caption = text(container.querySelector("h1, [data-e2e='browse-video-desc'], [data-e2e='video-desc'], ._a9zs, [dir='auto'] h1") || container).slice(0, 4000);
+    const captionDisclosure = findDisclosure(caption);
+    const loginWall = /log in|sign up|create new account/i.test(text(document.body).slice(0, 1500)) && text(document.body).length < 3500;
+
+    return {
+      type: "platform",
+      platform: platform.id, platformName: platform.name, noun: platform.noun, isPost: platform.isPost,
+      pageUrl: location.href, canonicalUrl: platform.canonicalUrl,
+      title: clip(document.title, 120),
+      account: handle ? { handle, displayName, profileUrl, via } : null,
+      labels, hasLabels: platform.hasLabels, where: platform.where, note: platform.note,
+      captionDisclosure: captionDisclosure ? clip(captionDisclosure, 300) : null,
+      loginWall,
+      textLength: text(container).length,
     };
   }
 

@@ -61,6 +61,11 @@ Everything above runs on your device. The only network request the extension its
 - When credentials are present, validates them locally with the official `@contentauth/c2pa-web` SDK (bundled into the popup): **Valid signature** (claims unaltered since signing), **Valid, trusted signer** (when a trust list is configured), or **Invalid** (tampered or broken), with the signer, signing time, claim generator, and the recorded `c2pa.actions` such as "Created, created by a generative AI model, with Adobe Firefly".
 - Distinguishes **no credentials embedded**, **present but the local verifier is not installed**, **malformed**, and **invalid**. A labelled hand-off to Content Credentials Verify remains as a second opinion. The extension never uploads the file.
 
+**Social and video platforms (beta)**
+- Instagram, Facebook, Threads, TikTok, Pinterest and LinkedIn pages are recognised and read for the platform's own AI label: Meta's **“AI info”** (and its explanation sheet when open), TikTok's **“AI-generated” / “Creator labeled as AI-generated”**, Pinterest's **“AI modified”**, LinkedIn's **“Cr”** Content Credentials icon. The posting account is reported as the attribution, with a profile link, and an explicit disclosure in the caption is quoted. X and Vimeo are recognised too, with a card saying they have no label system.
+- These labels only exist for signed-in users, so a login wall is reported as “Could not check”, not as “nothing found”.
+- The label wording comes from public documentation rather than from verified live markup. When a label is visible but the card says “Not found”, click **Copy page diagnostic** and share the clipboard text; it lists the matching text nodes and their DOM paths so the reader can be tuned.
+
 **Link**
 - Accepts YouTube watch, Shorts, live, embed and youtu.be links. With the optional `https://www.youtube.com/*` permission (requested on first use) it fetches the video's public watch page and parses the "How this was made" section out of YouTube's embedded page data, keyed by help-link id so it works in any language. Consent walls and unavailable videos are reported as "Could not check" with an open-in-tab button.
 - Other http(s) links get an "Open in a new tab" button; articles are read in a visible tab with **This page**.
@@ -74,6 +79,7 @@ Everything above runs on your device. The only network request the extension its
 - YouTube markup can change. Detection keys off the help-link URL rather than the wording, and `npm run test:live` checks a known labelled Short so drift is caught early.
 - Disclosure matching is deliberately narrow: labelled lines and short self-describing sentences only. It does not detect paraphrased or footnoted disclosures.
 - Cross-site article images cannot be read without CORS headers. They are reported as unreadable.
+- Platform label readers (Instagram, TikTok, …) match documented wording; they are unverified against live logged-in markup until diagnostics come back, and they cannot work on login walls.
 - `contentcredentials.org/verify` currently redirects to `c2pa.org/verify`; the link follows the redirect.
 
 ## Development
@@ -122,6 +128,10 @@ Run on 2026-12-08 in Playwright Chromium 131.0.6778.33 with `npm test` (7 unit, 
 | YouTube “Auto-dubbed” entry (rendered twice by YouTube) | One card, scoped to dubbed audio tracks only |
 | YouTube older visible “Altered or synthetic content” marker | Found |
 | YouTube page with an empty structured description | Not found (“No ‘How this was made’ label”) |
+| Instagram reel with “AI info” (fixture) | Attribution from the post header; label and explanation sheet quoted |
+| Instagram reel without a label / login wall (fixtures) | Not found with location hint and diagnostic action / Could not check |
+| TikTok video with “Creator labeled as AI-generated” (fixture) | Handle from URL, label found |
+| X post (fixture) | Account from URL, “No label system”, caption disclosure quoted |
 | `chrome://version` as the active tab | Could not check, explains Chrome's restriction |
 | Blog with article images, AI badge beside byline | Signed provenance card for the one image with a C2PA store; badge reported as publisher disclosure; 16px icon skipped |
 | Blog with “Money Staff” byline and 7 readable characters | Attribution: Weak; “Only 7 characters of this page were readable” instead of Not found |

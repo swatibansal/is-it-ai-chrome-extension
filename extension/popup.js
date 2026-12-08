@@ -2,7 +2,7 @@
 // All extracted text is rendered as text; links are shown only when they are http(s).
 (() => {
   "use strict";
-  const { KIND, STATUS, safeHttpUrl, isRestrictedUrl, parseYouTubeUrl, isSingleUrl, parseYouTubeWatchHtml, detectC2PA, describeSourceType, evidence, explainPageError } = self.ContentEvidence;
+  const { KIND, STATUS, safeHttpUrl, isRestrictedUrl, parseYouTubeUrl, isSingleUrl, parseYouTubeWatchHtml, detectC2PA, describeSourceType, platformById, evidence, explainPageError } = self.ContentEvidence;
 
   const VERIFY_URL = "https://contentcredentials.org/verify";
   const MAX_IMAGE_BYTES = 64 * 1024 * 1024;
@@ -99,7 +99,10 @@
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (tab?.url && !isRestrictedUrl(tab.url)) {
-        $("#page-target").textContent = `Checks ${hostOf(tab.url)} for a byline and an explicit AI-use disclosure. Nothing leaves your browser.`;
+        const pf = self.ContentEvidence.detectPlatform(tab.url);
+        $("#page-target").textContent = pf
+          ? `Checks this ${pf.name} ${pf.noun} for the account and ${pf.hasLabels ? `${pf.name}'s AI label` : "a disclosure"}. Nothing leaves your browser.`
+          : `Checks ${hostOf(tab.url)} for a byline and an explicit AI-use disclosure. Nothing leaves your browser.`;
       } else if (tab?.url) {
         $("#page-target").textContent = "Chrome does not let extensions read this page. Switch to an article or YouTube video.";
       }
@@ -232,7 +235,7 @@
       const partial = cards.find(c => c.status === STATUS.UNAVAILABLE);
       return partial ? "Could not check this page fully" : "No byline, disclosure or credentials found";
     }
-    const bits = found.slice(0, 3).map(c => c.title.replace(/^Published byline: /, "Byline: ").replace(/^YouTube label: /, "YouTube: ").replace(/^Explicit AI-use disclosure in .*/, "AI-use disclosure").replace(/^Content Credentials embedded in an article image$/, "Signed image"));
+    const bits = found.slice(0, 3).map(c => c.title.replace(/^Published byline: /, "Byline: ").replace(/^(YouTube|Instagram|Facebook|Threads|TikTok|Pinterest|LinkedIn) label: /, "$1: ").replace(/^(Instagram|Facebook|Threads|TikTok|Pinterest|LinkedIn|X|Vimeo) account: /, "Account: ").replace(/^Explicit AI-use disclosure in .*/, "AI-use disclosure").replace(/^Content Credentials embedded in an article image$/, "Signed image"));
     return bits.join(" · ") + (found.length > 3 ? ` · +${found.length - 3} more` : "");
   }
   function showSummary(cards) {
@@ -278,6 +281,81 @@
     } catch { /* badge is cosmetic */ }
   }
 
+  // ---- Social and video platforms -----------------------------------------------
+  // Runs in the page: collects every text node and attribute that looks like a platform label,
+  // with its ancestry, so real markup can be shared with the developer for tuning.
+  function collectPlatformDiagnostic(chipSrc, sheetSrc) {
+    const chip = chipSrc ? new RegExp(chipSrc, "i") : null, sheet = sheetSrc ? new RegExp(sheetSrc, "i") : null;
+    const chain = el => { const c = []; let n = el; while (n && n !== document.body && c.length < 7) { c.push(n.tagName.toLowerCase() + (n.id ? "#" + n.id : "") + (n.getAttribute("role") ? "[role=" + n.getAttribute("role") + "]" : "") + (n.dataset?.e2e ? "[data-e2e=" + n.dataset.e2e + "]" : "")); n = n.parentElement; } return c.join(" < "); };
+    const hits = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n && hits.length < 40; n = walker.nextNode()) {
+      const t = n.textContent.trim().replace(/\s+/g, " ");
+      if (!t || t.length > 300) continue;
+      if (/\bAI\b|artificial intelligence|Content Credentials|synthetic/i.test(t) || (chip && chip.test(t)) || (sheet && sheet.test(t))) {
+        hits.push({ text: t.slice(0, 200), visible: !!n.parentElement?.offsetParent, path: chain(n.parentElement) });
+      }
+    }
+    for (const el of document.querySelectorAll("[aria-label], [title], img[alt]")) {
+      const v = (el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("alt") || "").trim();
+      if (v && /\bAI\b|Content Credentials|Cr\b/i.test(v) && hits.length < 60) hits.push({ attr: v.slice(0, 200), path: chain(el) });
+    }
+    const links = [...document.querySelectorAll("header a[href], article a[href]")].map(a => a.getAttribute("href")).filter(Boolean).slice(0, 15);
+    return { url: location.origin + location.pathname, title: document.title, hits, links, textLength: document.body.innerText.length };
+  }
+
+  async function copyPlatformDiagnostic(tabId, platformId, button) {
+    const def = platformById(platformId);
+    try {
+      const [{ result }] = await chrome.scripting.executeScript({ target: { tabId }, func: collectPlatformDiagnostic, args: [def?.chip?.source || null, def?.sheet?.source || null] });
+      const text = `AI Content Tagger diagnostic\nplatform: ${platformId}\n${JSON.stringify(result, null, 1)}`;
+      await navigator.clipboard.writeText(text);
+      button.textContent = "Diagnostic copied";
+    } catch (err) {
+      button.textContent = `Could not copy (${err?.message || "error"})`;
+    }
+  }
+
+  function cardsForPlatform(r, tabId) {
+    const url = safeHttpUrl(r.canonicalUrl) || safeHttpUrl(r.pageUrl);
+    const cards = [];
+    const diag = { label: "Copy page diagnostic", onClick: e => copyPlatformDiagnostic(tabId, r.platform, e.currentTarget) };
+    if (r.loginWall) {
+      cards.push({ ...evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: `${r.platformName} is showing a login screen`,
+        detail: `Log in to ${r.platformName} and check again. Labels and accounts are only visible to signed-in users.`, sourceUrl: url, sourceLabel: `${r.noun} on ${r.platformName}` }) });
+      return cards;
+    }
+    if (r.account) {
+      const name = r.account.displayName && r.account.displayName.toLowerCase() !== r.account.handle.toLowerCase() ? `${r.account.displayName} (@${r.account.handle})` : `@${r.account.handle}`;
+      cards.push(evidence({ kind: KIND.ATTRIBUTION, status: STATUS.FOUND, title: `${r.platformName} account: ${name}`,
+        detail: `From ${r.account.via}. The account that posted this is the attribution; it says nothing about how the ${r.noun} was made.`,
+        sourceUrl: safeHttpUrl(r.account.profileUrl) || url, sourceLabel: safeHttpUrl(r.account.profileUrl) ? "Account profile" : `${r.noun} on ${r.platformName}`, scope: `This ${r.noun}` }));
+    } else {
+      cards.push(authorshipUnknownCard(`No account link was found on this ${r.platformName} ${r.noun} in the current view.`));
+    }
+    if (r.labels?.length) {
+      const chip = r.labels.find(l => l.via === "label shown on the post") || r.labels[0];
+      const sheet = r.labels.find(l => l !== chip && l.via === "platform explanation text");
+      cards.push({ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, title: `${r.platformName} label: ${chip.quote}`,
+        detail: (sheet ? "" : `${r.platformName} applies this when the creator discloses AI use or when the file carried AI-generation metadata (C2PA/IPTC). Open the label to see which.`) + " Shown from the " + chip.via + ".",
+        sourceUrl: url, sourceLabel: `${r.noun[0].toUpperCase() + r.noun.slice(1)} on ${r.platformName}`,
+        scope: `This ${r.noun}${chip.scope === "page" ? " or another item visible on this page" : ""}` }),
+        quote: sheet ? sheet.quote : "" });
+    } else if (r.hasLabels) {
+      cards.push({ ...evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, title: `No ${r.platformName} AI label in the current view`,
+        detail: `${r.platformName} shows its label ${r.where}. None was found in the rendered page. ${notProof} If the label is visible and this still says missing, use “Copy page diagnostic” and share it so the reader can be tuned.`,
+        sourceUrl: url, sourceLabel: `${r.noun[0].toUpperCase() + r.noun.slice(1)} on ${r.platformName}` }), actions: [diag] });
+    } else {
+      cards.push(evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, statusText: "No label system", title: `${r.platformName} has no AI label`,
+        detail: r.note || `${r.platformName} does not label AI-generated media.`, sourceUrl: url, sourceLabel: `${r.noun[0].toUpperCase() + r.noun.slice(1)} on ${r.platformName}` }));
+    }
+    if (r.captionDisclosure) {
+      cards.push({ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, title: "Creator's disclosure in the caption",
+        sourceUrl: url, sourceLabel: `${r.noun[0].toUpperCase() + r.noun.slice(1)} on ${r.platformName}`, scope: `This ${r.noun}, as stated by the creator` }), quote: r.captionDisclosure });
+    }
+    return cards;
+  }
+
   async function checkPage() {
     const button = $("#check-page"), list = $("#results-page");
     $("#summary-page").hidden = true;
@@ -291,8 +369,8 @@
       if (isRestrictedUrl(tab.url)) throw new Error("Cannot access this page");
       const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["lib.js", "inspect.js"] });
       if (!result || typeof result !== "object") throw new Error("The page returned no result");
-      if (result.type === "youtube") {
-        const cards = cardsForYouTube(result);
+      if (result.type === "youtube" || result.type === "platform") {
+        const cards = result.type === "youtube" ? cardsForYouTube(result) : cardsForPlatform(result, tab.id);
         renderCards(list, cards); showSummary(cards); setBadge(tab.id, cards);
         return;
       }

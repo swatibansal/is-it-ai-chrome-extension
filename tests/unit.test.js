@@ -10,6 +10,7 @@ test("findDisclosure: labelled lines are found, body text is not", () => {
   assert.equal(lib.findDisclosure("This article was written with the help of AI and reviewed by an editor."), "This article was written with the help of AI and reviewed by an editor.");
   assert.equal(lib.findDisclosure("Editors' note: An earlier version of this article was assisted by an AI engine. This version has been substantially updated by a staff writer."), "Editors' note: An earlier version of this article was assisted by an AI engine. This version has been substantially updated by a staff writer.", "CNET wording");
   assert.equal(lib.findDisclosure("This article was generated using automation technology and thoroughly edited and fact-checked by an editor on our editorial staff."), "This article was generated using automation technology and thoroughly edited and fact-checked by an editor on our editorial staff.", "Bankrate wording");
+  assert.equal(lib.findDisclosure("A generated clip. This video was generated with Sora."), "A generated clip. This video was generated with Sora.", "named generators count");
   assert.equal(lib.findDisclosure("We discuss AI disclosure policies in this essay."), null, "mentions are not disclosures");
   assert.equal(lib.findDisclosure("Disclosure: the author owns shares in Acme."), null, "non-AI disclosures are ignored");
   assert.equal(lib.findDisclosure(""), null);
@@ -102,4 +103,20 @@ test("youTubeEntryType prefers the help-link id over wording", () => {
   assert.equal(lib.youTubeEntryType(null, "Something else", ""), "other");
   assert.equal(lib.isSingleUrl("https://youtu.be/dQw4w9WgXcQ"), true);
   assert.equal(lib.isSingleUrl("see https://youtu.be/dQw4w9WgXcQ"), false);
+});
+
+test("detectPlatform recognises social and video hosts and extracts handles", () => {
+  const ig = lib.detectPlatform("https://www.instagram.com/reel/DgphpGmzQB1/");
+  assert.equal(ig.id, "instagram"); assert.equal(ig.isPost, true); assert.equal(ig.noun, "reel"); assert.equal(ig.handle, null); assert.equal(ig.hasLabels, true);
+  const tt = lib.detectPlatform("https://www.tiktok.com/@openai/video/7417027468400561450?lang=en");
+  assert.equal(tt.id, "tiktok"); assert.equal(tt.handle, "openai"); assert.equal(tt.canonicalUrl, "https://www.tiktok.com/@openai/video/7417027468400561450");
+  assert.equal(lib.detectPlatform("https://www.threads.net/@zuck/post/C8xyz").handle, "zuck");
+  const x = lib.detectPlatform("https://x.com/someone/status/1234567890");
+  assert.equal(x.id, "x"); assert.equal(x.hasLabels, false); assert.match(x.note, /does not label/);
+  assert.equal(lib.detectPlatform("https://vimeo.com/123456").id, "vimeo");
+  assert.equal(lib.detectPlatform("https://www.pinterest.com/pin/1234/").noun, "Pin");
+  assert.equal(lib.detectPlatform("https://www.linkedin.com/posts/someone_activity-1-abc").id, "linkedin");
+  assert.equal(lib.detectPlatform("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), null, "YouTube has its own reader");
+  assert.equal(lib.detectPlatform("https://example.com/instagram.com/reel/x"), null);
+  assert.equal(lib.detectPlatform("not a url"), null);
 });
