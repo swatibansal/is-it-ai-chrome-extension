@@ -1,4 +1,4 @@
-# AI Content Tagger
+# IsItAI - AI Content Detector
 
 Local-first Chrome Manifest V3 extension that shows where evidence of AI use comes from and what it applies to. Plain JavaScript, no build step, minimal permissions (`activeTab`, `scripting`).
 

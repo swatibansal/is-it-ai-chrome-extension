@@ -1,4 +1,4 @@
-/* AI Content Tagger popup. Light-first tokens; dark palette via prefers-color-scheme. */
+/* IsItAI popup. Light-first tokens; dark palette via prefers-color-scheme. */
 :root {
   color-scheme: light dark;
   --bg: #ffffff;
@@ -54,6 +54,7 @@ body {
 .header { display: flex; gap: 10px; align-items: flex-start; padding: 14px 16px 10px; }
 .logo { flex: none; margin-top: 2px; border-radius: 6px; }
 .title { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
+.title-sub { font-weight: 500; color: var(--fg-muted); font-size: 13px; }
 .subtitle { margin: 2px 0 0; color: var(--fg-muted); font-size: 12px; }
 
 .header-text { flex: 1; min-width: 0; }

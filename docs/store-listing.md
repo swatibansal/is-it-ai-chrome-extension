@@ -1,12 +1,12 @@
 # Chrome Web Store listing
 
-**Name:** AI Content Tagger
+**Name:** IsItAI - AI Content Detector
 
 **Summary (132 chars max):** See where evidence of AI use comes from: bylines, publisher and YouTube disclosures, and Content Credentials. No scores, no uploads.
 
 **Description:**
 
-AI Content Tagger shows what a page, video or image actually says about how it was made, and where that statement comes from.
+IsItAI shows what a page, video or image actually says about how it was made, and where that statement comes from.
 
 - Articles: the publisher's byline and author profile, any explicit AI-use disclosure, publisher AI badges, and whether article images carry Content Credentials (C2PA).
 - YouTube: the uploader's "How this was made" disclosure, in any language, with its scope, from the current tab or from a pasted link.

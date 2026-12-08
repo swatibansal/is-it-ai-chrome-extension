@@ -245,7 +245,7 @@
     const copy = $("#copy-page"); copy.textContent = "Copy summary"; copy.disabled = false;
   }
   function summaryText(cards, url) {
-    const lines = [`AI Content Tagger · ${url || ""}`.trim()];
+    const lines = [`IsItAI · ${url || ""}`.trim()];
     for (const c of cards) {
       lines.push(`- [${c.kind} · ${c.statusText || STATUS_TEXT[c.status] || c.status}] ${c.title}`);
       if (c.quote) lines.push(`  “${c.quote}”`);
@@ -308,7 +308,7 @@
     const def = platformById(platformId);
     try {
       const [{ result }] = await chrome.scripting.executeScript({ target: { tabId }, func: collectPlatformDiagnostic, args: [def?.chip?.source || null, def?.sheet?.source || null] });
-      const text = `AI Content Tagger diagnostic\nplatform: ${platformId}\n${JSON.stringify(result, null, 1)}`;
+      const text = `IsItAI diagnostic\nplatform: ${platformId}\n${JSON.stringify(result, null, 1)}`;
       await navigator.clipboard.writeText(text);
       button.textContent = "Diagnostic copied";
     } catch (err) {

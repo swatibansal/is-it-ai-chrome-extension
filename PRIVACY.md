@@ -1,6 +1,6 @@
 # Privacy
 
-AI Content Tagger runs entirely in your browser.
+IsItAI runs entirely in your browser.
 
 - **No data leaves your device through this extension.** It has no server, no analytics, and no account.
 - **Page access is user-triggered.** The extension reads the current tab only when you click **Check this page**, using Chrome's `activeTab` permission. It never reads tabs in the background.

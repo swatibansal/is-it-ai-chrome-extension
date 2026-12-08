@@ -1,6 +1,6 @@
-# AI Content Tagger
+# IsItAI - AI Content Detector
 
-A local-first Chrome (Manifest V3) extension that shows **where evidence of AI use comes from and what it applies to**. It never scores content, never guesses percentages, and never sends page text or files anywhere.
+A local-first Chrome (Manifest V3) extension that shows **where evidence of AI use comes from and what it applies to**. Despite the word “detector” in the name, it never scores content, never guesses percentages, and never sends page text or files anywhere: it reports disclosures, labels, bylines and signed Content Credentials, each with its source.
 
 Every result is a card with:
 
@@ -15,7 +15,7 @@ Every result is a card with:
 
 1. Open `chrome://extensions` and turn on **Developer mode**.
 2. Click **Load unpacked** and choose the `extension/` folder.
-3. Pin **AI Content Tagger** from the puzzle-piece menu.
+3. Pin **IsItAI** from the puzzle-piece menu.
 
 Permissions: `activeTab` and `scripting`, plus an optional `youtube.com` host permission for the Link tab. The page is read only after you click the toolbar icon, and only in the tab you clicked from. A tiny background worker clears the toolbar badge when a tab navigates.
 

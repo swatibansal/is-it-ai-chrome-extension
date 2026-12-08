@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "AI Content Tagger",
-  "version": "0.5.0",
-  "description": "Shows where evidence of AI use comes from and what it applies to: bylines, publisher and platform disclosures, and Content Credentials.",
+  "name": "IsItAI - AI Content Detector",
+  "version": "0.6.0",
+  "description": "IsItAI shows the evidence behind AI-made content: bylines, publisher and platform disclosures, and Content Credentials. No scores, nothing uploaded.",
   "minimum_chrome_version": "116",
   "permissions": [
     "activeTab",
@@ -10,7 +10,7 @@
   ],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "AI Content Tagger: check this page",
+    "default_title": "IsItAI: check this page",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",
