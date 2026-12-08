@@ -247,10 +247,9 @@ test("image: embedded credentials, missing credentials, unknown format", async (
   r = await cards(popup, "#results-image");
   assert.equal(r[0].status, "Could not check"); assert.match(r[0].title, /Unrecognised image format/);
   const [opened] = await Promise.all([context.waitForEvent("page"), popup.click('#results-image [data-field="actions"] button')]);
-  // Tabs opened via chrome.tabs.create bypass Playwright routing, so this hits the real site,
-  // which currently redirects contentcredentials.org/verify to c2pa.org/verify.
+  // Tabs opened via chrome.tabs.create bypass Playwright routing, so this hits the real site.
   await opened.waitForLoadState();
-  assert.match(opened.url(), /^https:\/\/(contentcredentials\.org|c2pa\.org)\/verify/);
+  assert.match(opened.url(), /^https:\/\/verify\.contentauthenticity\.org\//);
   await opened.close();
   await popup.close();
 });

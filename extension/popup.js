@@ -4,7 +4,7 @@
   "use strict";
   const { KIND, STATUS, safeHttpUrl, isRestrictedUrl, parseYouTubeUrl, isSingleUrl, parseYouTubeWatchHtml, detectC2PA, describeSourceType, platformById, evidence, explainPageError } = self.ContentEvidence;
 
-  const VERIFY_URL = "https://contentcredentials.org/verify";
+  const VERIFY_URL = "https://verify.contentauthenticity.org/";
   const MAX_IMAGE_BYTES = 64 * 1024 * 1024;
   const $ = sel => document.querySelector(sel);
 
@@ -551,7 +551,7 @@
       }
       cards.push({ ...evidence({ kind: KIND.SIGNED, status: STATUS.UNAVAILABLE, statusText: "Hand-off", title: "Second opinion: Content Credentials Verify",
         detail: "This extension does not upload your file. To cross-check the signature and see thumbnails of each ingredient, drop the same file on the Verify site yourself.",
-        sourceUrl: VERIFY_URL, sourceLabel: "contentcredentials.org/verify" }), actions: [handoff] });
+        sourceUrl: VERIFY_URL, sourceLabel: "verify.contentauthenticity.org" }), actions: [handoff] });
       renderCards(list, cards);
     } catch (err) {
       renderCards(list, [evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: "The image could not be read",

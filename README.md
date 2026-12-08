@@ -80,7 +80,7 @@ Everything above runs on your device. The only network request the extension its
 - Disclosure matching is deliberately narrow: labelled lines and short self-describing sentences only. It does not detect paraphrased or footnoted disclosures.
 - Cross-site article images cannot be read without CORS headers. They are reported as unreadable.
 - Platform label readers (Instagram, TikTok, …) match documented wording; they are unverified against live logged-in markup until diagnostics come back, and they cannot work on login walls.
-- `contentcredentials.org/verify` currently redirects to `c2pa.org/verify`; the link follows the redirect.
+- The Verify hand-off points at `verify.contentauthenticity.org`; the older `contentcredentials.org/verify` address now 404s via `c2pa.org/verify`.
 
 ## Development
 
