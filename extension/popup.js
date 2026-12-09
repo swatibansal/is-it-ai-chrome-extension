@@ -15,7 +15,7 @@
   // Fallback badge per machine state. Page-check cards set statusText explicitly from STATUS_LABEL;
   // the MISSING fallback stays "Not found" until the Image tab (workstream 3) adopts the vocabulary.
   const STATUS_TEXT = {
-    [STATUS.FOUND]: "Found", [STATUS.MISSING]: "Not found",
+    [STATUS.FOUND]: "Found", [STATUS.MISSING]: STATUS_LABEL.NOTHING_FOUND,
     [STATUS.INVALID]: STATUS_LABEL.INVALID, [STATUS.UNAVAILABLE]: STATUS_LABEL.COULD_NOT_CHECK, loading: "Checking…",
   };
 
@@ -237,16 +237,22 @@
   let lastPageCards = [], lastPageMeta = {};
   // One line of what was found, in badge vocabulary. A presence-only C2PA hit is never called "signed".
   function summarise(cards) {
-    const found = cards.filter(c => c.status === STATUS.FOUND || c.status === STATUS.INVALID || c.statusText === "Weak byline" || c.statusText === STATUS_LABEL.CREDENTIALS_PRESENT);
+    // Hand-off cards are offers, not checks, so they never count as "could not check".
+    const real = cards.filter(c => c.statusText !== "Hand-off");
+    const found = real.filter(c => c.status === STATUS.FOUND || c.status === STATUS.INVALID || c.statusText === "Weak byline" || c.statusText === STATUS_LABEL.CREDENTIALS_PRESENT);
     if (!found.length) {
-      return cards.some(c => c.status === STATUS.UNAVAILABLE) ? "Could not check this page fully" : "No byline, disclosure or credentials found";
+      const imageOnly = real.length > 0 && real.every(c => c.scope === "This image file");
+      if (real.some(c => c.status === STATUS.UNAVAILABLE)) return imageOnly ? "Could not check this image" : "Could not check this page fully";
+      return imageOnly ? "No Content Credentials in this image" : "No byline, disclosure or credentials found";
     }
+    // A disclosure that covers only part of the piece says so in the one-liner too.
+    const narrow = c => (/^Explicit AI-use disclosure in / .test(c.title) && /\bonly\b/i.test(c.scope || "")) ? ` (${c.scope.charAt(0).toLowerCase() + c.scope.slice(1)})` : "";
     const short = c => c.title
       .replace(/^Published byline: /, "Byline: ")
       .replace(/^(YouTube|Instagram|Facebook|Threads|TikTok|Pinterest|LinkedIn) label: /, "$1: ")
       .replace(/^(Instagram|Facebook|Threads|TikTok|Pinterest|LinkedIn|X|Vimeo) account: /, "Account: ")
       .replace(/^Explicit AI-use disclosure in .*/, "AI-use disclosure")
-      .replace(/^Content Credentials embedded in an article image$/, STATUS_LABEL.CREDENTIALS_PRESENT);
+      .replace(/^Content Credentials embedded in an article image$/, STATUS_LABEL.CREDENTIALS_PRESENT) + narrow(c);
     return found.slice(0, 3).map(short).join(" · ") + (found.length > 3 ? ` · +${found.length - 3} more` : "");
   }
   function showSummary(cards, meta) {
@@ -467,7 +473,7 @@
       }
       const cards = cardsForYouTube({ type: "youtube", canonicalUrl: yt.canonicalUrl, pageUrl: watchUrl, videoKind: yt.kind,
         entries: parsed.entries, sectionFound: parsed.entries.length > 0, legacyMarker: null, descriptionLoaded: true });
-      if (parsed.title) cards.unshift(evidence({ kind: KIND.ATTRIBUTION, status: STATUS.FOUND, title: `Video: ${parsed.title}`,
+      if (parsed.title) cards.unshift(evidence({ kind: KIND.ATTRIBUTION, status: STATUS.FOUND, statusText: "Video found", title: `Video: ${parsed.title}`,
         detail: "Title as published on YouTube. The uploader's channel is the attribution; open the video to see it.",
         sourceUrl: yt.canonicalUrl, sourceLabel: "Video on YouTube", scope: `This ${what}` }));
       cards[cards.length - 1].actions = [...(cards[cards.length - 1].actions || []), openAction("Open video", yt.canonicalUrl)];

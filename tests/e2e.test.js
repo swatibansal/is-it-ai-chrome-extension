@@ -319,6 +319,7 @@ test("right-click image: no credentials offers opt-in reverse search; stub crede
   let r = await cards(popup, "#results-page");
   assert.equal(r[0].kind, "Unknown"); assert.equal(r[0].status, "Nothing found"); assert.match(r[0].title, /No Content Credentials/);
   assert.equal(r[0].source, `${origin}/img/plain.png`);
+  assert.equal(await popup.textContent("#summary-page-text"), "No Content Credentials in this image", "hand-off card does not read as an unavailable check");
   assert.deepEqual(r[0].actions, ["Search with Google Lens", "Search with TinEye"]);
   assert.match(r[0].detail, /third-party site with this image's address/);
   await shoot(popup, "image-rightclick-missing");
@@ -475,6 +476,7 @@ test("passage check: footer disclosure covers illustrations only, passage stays 
   assert.ok(note, JSON.stringify(r)); assert.equal(note.status, "Disclosure found"); assert.equal(note.scope, "Images in this article only");
   assert.match(note.detail, /Illustrations for this article were generated with Midjourney/);
   const body = r.find(c => c.title.startsWith("No explicit AI-use disclosure in the article text"));
+  assert.match(await popup.textContent("#summary-page-text"), /AI-use disclosure \(images in this article only\)/, "the one-liner keeps the narrow scope");
   assert.ok(body, "the body check still reports nothing found in the text");
   assert.match(body.detail, /not evidence of human-only authorship/);
   assert.equal(await popup.textContent("#check-page"), "Check again");
