@@ -1,6 +1,6 @@
 # IsItAI - AI Content Detector
 
-Local-first Chrome Manifest V3 extension that shows where evidence of AI use comes from and what it applies to. Plain JavaScript, no build step, minimal permissions (`activeTab`, `scripting`).
+Local-first Chrome Manifest V3 extension that shows where evidence of AI use comes from and what it applies to. Plain JavaScript, no build step, minimal permissions (`activeTab`, `scripting`, `contextMenus`, `storage`; optional `youtube.com` host).
 
 ## Layout
 
@@ -12,7 +12,8 @@ Local-first Chrome Manifest V3 extension that shows where evidence of AI use com
 ## UX conventions
 
 - The page check auto-runs when the popup opens on a checkable tab (the toolbar click is the `activeTab` gesture); the button then reads “Check again”. Restricted tabs never auto-run.
-- Every page check ends with `showSummary` and `setBadge`; `background.js` clears the badge on navigation. Keep badge text to AI / SIG / ! / ·.
+- Every page check ends with `showSummary` and `setBadge`; `background.js` clears the badge on navigation. Keep toolbar badge text to AI / SIG / ! / · (plus … while a right-click result is waiting).
+- Findings with an `anchor` (`{type:"text",text}` or `{type:"image",url}`) get a Show on page action; `highlight.js` draws a temporary overlay and never edits page nodes. Copy summary uses `summaryText` (lib.js): Found / Nothing found / Could not check sections, sources, scopes, disclaimer.
 - The in-popup How to use panel (`#howto`) is the single place for label explanations; card actions link to it rather than to external pages.
 
 ## Working rules
@@ -31,9 +32,10 @@ Local-first Chrome Manifest V3 extension that shows where evidence of AI use com
 | Input | Behaviour |
 | --- | --- |
 | Blog or article | Article-scoped byline and author link (rel=author, JSON-LD, byline markup, meta); generic bylines marked Weak; AI badge beside the byline; explicit AI-use disclosure with the page URL as source; partial reads under 400 characters reported as Could not check; up to six article images scanned for C2PA. |
+| Selected passage (right-click) | `passage.js` + `passage-inspect.js`. Shows the passage beside the byline, publication dates (JSON-LD, article meta, time element) and every disclosure, including footer, aside, footnote and editor's-note ones. `disclosureScope` keeps a narrow scope (images, translation, audio, summary); the passage card stays Nothing found unless a disclosure covers the text. No text classification, ever. |
 | YouTube page or pasted link | Watch, Shorts, live, embed and youtu.be. Pasted links (Link tab) fetch the watch page under the optional youtube.com host permission and parse `howThisWasMadeSectionViewModel` from ytInitialData (`parseYouTubeWatchHtml`). On-page checks read the `how-this-was-made-section-view-model` element (present in the DOM while collapsed/hidden); current label text is “Made with AI”, older “Altered or synthetic content” still accepted; “Auto-dubbed” is scoped to audio only. Non-YouTube links open in a tab for user-triggered inspection. Label applies to the whole video unless a segment is stated. |
 | Social/video platform page | `detectPlatform` (lib.js) recognises Instagram, Facebook, Threads, TikTok, Pinterest, LinkedIn, X, Vimeo. `inspect.js` reads the platform's label wording (chip + explanation sheet) from visible text and attributes, scoped to the post container, and the account from the URL or header link. Login walls → Could not check. Wording is from public docs; tune with the “Copy page diagnostic” output users send. |
-| Image file | Local C2PA container detection, then local validation via `@contentauth/c2pa-web` bundled into the popup (source in `verifier/`, built into gitignored `vendor/` by `npm run build:c2pa`, which patches the SDK's https-only worker check so the worker loads from `vendor/c2pa_worker.js`). Report Valid / Valid-trusted / Invalid / malformed / verifier-missing distinctly, plus recorded `c2pa.actions`. Hand-off to Verify stays as a second opinion. |
+| Image file or right-clicked image | Local C2PA container detection, then local validation via `@contentauth/c2pa-web` bundled into the popup (source in `verifier/`, built into gitignored `vendor/` by `npm run build:c2pa`, which patches the SDK's https-only worker check so the worker loads from `vendor/c2pa_worker.js`; `npm run zip` runs it first and fails if the bundle is missing). `verifyBytes` is shared by the Image tab and `image-page.js`, which fetches a right-clicked image inside the page. Report Nothing found / Credentials present, unverified / Signature valid / Signer trusted / Invalid / malformed / cross-site distinctly, plus recorded `c2pa.actions`. Reverse image search (Google Lens, TinEye) is offered only for URL images with no credentials and sends only the address, on click. Hand-off to Verify stays as a second opinion. |
 
 Removed on 2026-12-08: pasted-text checking. The Link tab replaced it the same day. Do not reintroduce AI-text detection or verdicts.
 

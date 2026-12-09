@@ -17,11 +17,20 @@ Every result is a card with:
 2. Click **Load unpacked** and choose the `extension/` folder.
 3. Pin **IsItAI** from the puzzle-piece menu.
 
-Permissions: `activeTab` and `scripting`, plus an optional `youtube.com` host permission for the Link tab. The page is read only after you click the toolbar icon, and only in the tab you clicked from. A tiny background worker clears the toolbar badge when a tab navigates.
+Permissions: `activeTab`, `scripting`, `contextMenus` (the two right-click entries) and `storage` (a right-click request is kept in session storage for up to a minute), plus an optional `youtube.com` host permission for the Link tab. The page is read only after you click the toolbar icon or one of the right-click entries, and only in the tab you clicked from. A tiny background worker registers the right-click entries and clears the toolbar badge when a tab navigates.
 
 ## How to use
 
 The popup opens with a short **How to use** panel on first run (reopen it any time from the **?** button or the footer link). It also runs the page check by itself as soon as you click the toolbar icon on a checkable page, shows a one-line summary with a **Copy summary** button, and leaves a badge on the toolbar icon: **AI** when a disclosure or AI label was found, **SIG** when a signed image was found, **!** when credentials are invalid, and a dot when nothing was found. The badge clears when the tab navigates.
+
+Each card carries a small badge that names the evidence found (**Byline found**, **Disclosure found**, **Label found**, **Credentials present, unverified**, **Signature valid**, **Signer trusted**, **Invalid**, **Nothing found**, **Could not check**), never a judgement about the content. Findings that exist on the page get a **Show on page** button, which scrolls to the byline, disclosure line or image and outlines it for a few seconds without changing the page. **Copy summary** produces a plain-text report: page title and URL, time checked, then *Found*, *Nothing found* and *Could not check* sections with each finding's source link and scope, ending with the reminder that absence is not proof.
+
+Two right-click entries extend the page check:
+
+- **Check this passage with IsItAI** on selected text shows the passage beside the article's byline, publication and update dates, and every disclosure on the page, including editor's notes and footnotes, each with its stated scope. The passage itself stays **Nothing found** unless a disclosure covers the article's text; a note that says only the illustrations were AI-generated is reported as exactly that.
+- **Verify this image with IsItAI** on any image fetches the file inside the page (same cookies and cache the page used) and verifies it locally, with the same distinct states as the Image tab. When nothing is embedded and the image has a web address, two opt-in buttons open Google Lens or TinEye with that address; files from your device never get that offer.
+
+On Chrome 127 and later the popup opens by itself after a right-click; on older versions the toolbar icon shows **…** until you click it.
 
 Three tabs, one question each. Try these real examples; they are the same ones `npm run test:live` checks every run.
 
@@ -74,7 +83,7 @@ Everything above runs on your device. The only network request the extension its
 ## Current limitations
 
 - Local C2PA validation needs the vendor bundle (`npm run build:c2pa`, see below). Without it the Image tab falls back to presence detection and the Verify hand-off. No trust list is loaded by default, so a valid signature is reported as "Valid signature" rather than "trusted"; pass `trust: { trustAnchors }` to the `Context` in `extension/verifier/c2pa-verifier.src.js` to enable trust-list checks.
-- Article images are checked for the presence of credentials only, not validated.
+- Article images found by the page check are checked for the presence of credentials only, not validated (their badge says **Credentials present, unverified**). Right-click an image to verify the actual file.
 - No AI-generated-text detection, by design. Detectors and LLM judges are unreliable on edited text and penalise non-native writers; the extension only reports evidence with a source.
 - YouTube markup can change. Detection keys off the help-link URL rather than the wording, and `npm run test:live` checks a known labelled Short so drift is caught early.
 - Disclosure matching is deliberately narrow: labelled lines and short self-describing sentences only. It does not detect paraphrased or footnoted disclosures.
@@ -92,13 +101,13 @@ npm test               # unit tests, then end-to-end tests in Chromium
 npm run test:e2e:headed  # watch the popup being driven
 npm run test:live      # opt-in canary against the live Short, the Link tab and c2pa-rs fixtures; refreshes docs/screenshots/
 npm run icons          # regenerate extension/icons/*.png
-npm run zip            # package extension/ for upload
+npm run zip            # builds the verifier first (fails if the bundle is missing), then packages extension/
 ```
 
 Layout:
 
 ```
-extension/        the unpacked extension (manifest, popup.html/css/js, lib.js, inspect.js, verifier/ source, vendor/ build output, icons/)
+extension/        the unpacked extension (manifest, background.js, popup.html/css/js, lib.js, inspect.js, pending.js, highlight.js, passage*.js, image-page.js, verifier/ source, vendor/ build output, icons/)
 tests/            node:test unit tests, Playwright e2e tests, live canary, HTML and binary fixtures, screenshots
 docs/             Web Store listing draft; PRIVACY.md at the root
 tools/            make_icons.py (dependency-free PNG generator)
@@ -143,6 +152,21 @@ Run on 2026-12-08 in Playwright Chromium 131.0.6778.33 with `npm test` (7 unit, 
 | First-run How to use, dismissal remembered, reopen from header and footer | Pass |
 | Auto-run on popup open, summary line, Copy summary, toolbar badge “AI” | Pass; restricted tabs leave the manual button |
 | Keyboard tab navigation, remembered tab, dark mode | Pass; screenshots in `tests/screenshots/` |
+
+Added on 2026-12-09 with `npm test` (18 unit, 32 e2e, c2pa bundle built):
+
+| Case | Result |
+| --- | --- |
+| Right-click request for a kind with no handler, or older than a minute | Ignored and cleared; the normal page check runs |
+| Show on page from the byline card | Overlay appears over the byline and removes itself; an anchor that is not on the page reads “Not visible on page” |
+| Copy summary on the auto-run blog | Clipboard holds the sectioned report with “Byline found · Published byline: Jane Writer”, the page URL and the absence reminder |
+| Blog with article images | Summary line reads “Credentials present, unverified”, never “Signed image” |
+| Passage check, editor's note in the footer covers illustrations only | Passage: Nothing found with “covers images in this article only, not the text”; dates from JSON-LD; note card scoped to “Images in this article only”; body text: no disclosure |
+| Passage check, whole-text disclosure, dates from article meta | Passage: Disclosure found, “The article's disclosure covers this passage”; dates from article meta tags |
+| Passage check on a page without dates | “Dates not found” card |
+| Right-click image without credentials | Nothing found, summary “No Content Credentials in this image”, Google Lens and TinEye buttons with the third-party note |
+| Right-click image with a stub C2PA segment | Invalid (container unreadable) with the bundle built; no reverse-search buttons |
+| Right-click image on a host that blocks reads | Could not check, “image host did not allow the page to read the file”, points at the Image tab |
 
 ### Real-world checks (2026-12-08, live sites in Chromium)
 

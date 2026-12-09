@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "IsItAI - AI Content Detector",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "IsItAI shows the evidence behind AI-made content: bylines, publisher and platform disclosures, and Content Credentials. No scores, nothing uploaded.",
   "minimum_chrome_version": "116",
   "permissions": [
