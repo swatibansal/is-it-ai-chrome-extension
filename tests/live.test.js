@@ -63,7 +63,7 @@ test("live: c2pa-rs fixtures verify as valid, invalid and missing", { skip: !LIV
   const target = await context.newPage(); await target.goto("https://example.com/");
   const popup = await openPopupFor(context, extId, target);
   await popup.click("#tab-image");
-  const expect = { "C.jpg": /^Valid/, "E-sig-CA.jpg": /^Invalid$/, "no_manifest.jpg": /^Not found$/ };
+  const expect = { "C.jpg": /^(Signature valid|Signer trusted)$/, "E-sig-CA.jpg": /^Invalid$/, "no_manifest.jpg": /^Nothing found$/ };
   for (const [name, re] of Object.entries(expect)) {
     await popup.setInputFiles("#image-input", { name, mimeType: "image/jpeg", buffer: files[name] }); await settle(popup);
     const cards = await readCards(popup, "#results-image");
