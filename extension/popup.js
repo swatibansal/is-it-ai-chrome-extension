@@ -2,7 +2,7 @@
 // All extracted text is rendered as text; links are shown only when they are http(s).
 (() => {
   "use strict";
-  const { KIND, STATUS, safeHttpUrl, isRestrictedUrl, parseYouTubeUrl, isSingleUrl, parseYouTubeWatchHtml, detectC2PA, describeSourceType, platformById, evidence, explainPageError } = self.ContentEvidence;
+  const { KIND, STATUS, STATUS_LABEL, safeHttpUrl, isRestrictedUrl, parseYouTubeUrl, isSingleUrl, parseYouTubeWatchHtml, detectC2PA, describeSourceType, describeInvalidCredentials, platformById, evidence, explainPageError, isPendingActionable, summaryText } = self.ContentEvidence;
 
   const VERIFY_URL = "https://verify.contentauthenticity.org/";
   const MAX_IMAGE_BYTES = 64 * 1024 * 1024;
@@ -12,9 +12,11 @@
     [KIND.SIGNED]: "signed", [KIND.PLATFORM]: "platform", [KIND.DETECTOR]: "detector",
     [KIND.UNKNOWN]: "unknown", [KIND.ATTRIBUTION]: "attribution",
   };
+  // Fallback badge per machine state. Page-check cards set statusText explicitly from STATUS_LABEL;
+  // the MISSING fallback stays "Not found" until the Image tab (workstream 3) adopts the vocabulary.
   const STATUS_TEXT = {
-    [STATUS.FOUND]: "Found", [STATUS.MISSING]: "Not found",
-    [STATUS.INVALID]: "Invalid", [STATUS.UNAVAILABLE]: "Could not check", loading: "Checking…",
+    [STATUS.FOUND]: "Found", [STATUS.MISSING]: STATUS_LABEL.NOTHING_FOUND,
+    [STATUS.INVALID]: STATUS_LABEL.INVALID, [STATUS.UNAVAILABLE]: STATUS_LABEL.COULD_NOT_CHECK, loading: "Checking…",
   };
 
   // ---- Rendering -----------------------------------------------------------------
@@ -56,7 +58,8 @@
       const scopeRow = f("scope-row");
       if (card.scope) f("scope").textContent = card.scope; else scopeRow.hidden = true;
       const actions = f("actions");
-      for (const action of card.actions || []) {
+      const allActions = [...(card.anchor ? [{ label: "Show on page", onClick: e => showOnPage(card.anchor, e.currentTarget) }] : []), ...(card.actions || [])];
+      for (const action of allActions) {
         const b = document.createElement("button");
         b.type = "button"; b.className = "btn btn-ghost btn-small"; b.textContent = action.label;
         b.addEventListener("click", action.onClick);
@@ -82,15 +85,15 @@
   const notProof = "Absence of a disclosure is not evidence of human-only authorship.";
 
   function authorshipUnknownCard(detail) {
-    return evidence({ kind: KIND.ATTRIBUTION, status: STATUS.MISSING, title: "Authorship unknown",
+    return evidence({ kind: KIND.ATTRIBUTION, status: STATUS.MISSING, statusText: STATUS_LABEL.NOTHING_FOUND, title: "Authorship unknown",
       detail: detail || "No source evidence was available for who published this." });
   }
-  function disclosureCard({ line, sourceUrl, sourceLabel, scope, where, checkedNote }) {
+  function disclosureCard({ line, anchor, sourceUrl, sourceLabel, scope, where, checkedNote }) {
     if (line) {
-      return { ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, title: `Explicit AI-use disclosure in ${where}`,
-        sourceUrl, sourceLabel, scope }), quote: line };
+      return { ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, statusText: STATUS_LABEL.DISCLOSURE_FOUND, title: `Explicit AI-use disclosure in ${where}`,
+        sourceUrl, sourceLabel, scope }), quote: line, anchor: anchor || null };
     }
-    return evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, title: `No explicit AI-use disclosure in ${where}`,
+    return evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, statusText: STATUS_LABEL.NOTHING_FOUND, title: `No explicit AI-use disclosure in ${where}`,
       detail: `${checkedNote || ""} ${notProof}`.trim(), sourceUrl, sourceLabel, scope });
   }
 
@@ -115,24 +118,25 @@
     const cards = [];
     const pageUrl = safeHttpUrl(r.canonicalUrl) || safeHttpUrl(r.pageUrl);
     if (r.author?.name) {
-      const card = evidence({ kind: KIND.ATTRIBUTION, status: STATUS.FOUND, title: `Published byline: ${r.author.name}`,
+      const card = evidence({ kind: KIND.ATTRIBUTION, status: STATUS.FOUND, statusText: STATUS_LABEL.BYLINE_FOUND, title: `Published byline: ${r.author.name}`,
         detail: `From the ${r.author.via}. A byline is an attribution by the publisher, not proof of how the text was produced.`,
         sourceUrl: safeHttpUrl(r.author.url) || pageUrl,
         sourceLabel: safeHttpUrl(r.author.url) ? "Author profile" : "This page",
         scope: `This ${r.scopeName}` });
       if (r.author.weak) {
-        card.statusText = "Weak";
+        card.statusText = "Weak byline";
         card.detail = `From the ${r.author.via}. This is ${r.author.weak}, so it does not identify who wrote the text.`;
       }
       card.actions = [{ label: "Why a byline isn't proof", onClick: () => showHelp(true, "#labels-help") }];
+      card.anchor = r.author.anchor || null;
       cards.push(card);
     } else {
       cards.push(authorshipUnknownCard(`No byline, author link, or article metadata was found in the ${r.scopeName}.`));
     }
     if (r.aiBadge) {
-      cards.push({ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, title: "Publisher AI badge next to the byline",
+      cards.push({ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, statusText: STATUS_LABEL.DISCLOSURE_FOUND, title: "Publisher AI badge next to the byline",
         detail: `A ${r.aiBadge.via}. The publisher marks this piece as involving AI but the badge does not say how much.`,
-        sourceUrl: pageUrl, sourceLabel: "This page", scope: `This ${r.scopeName}, as marked by the publisher` }), quote: r.aiBadge.text });
+        sourceUrl: pageUrl, sourceLabel: "This page", scope: `This ${r.scopeName}, as marked by the publisher` }), quote: r.aiBadge.text, anchor: r.aiBadge.anchor || null });
     }
     if (!r.disclosure && r.textLength < MIN_READABLE) {
       cards.push(evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: `Only ${r.textLength.toLocaleString()} characters of this page were readable`,
@@ -140,7 +144,7 @@
         sourceUrl: pageUrl, sourceLabel: "This page" }));
     } else {
       cards.push(disclosureCard({
-        line: r.disclosure, sourceUrl: pageUrl, sourceLabel: "This page", where: `the ${r.scopeName} text`,
+        line: r.disclosure, anchor: r.disclosureAnchor, sourceUrl: pageUrl, sourceLabel: "This page", where: `the ${r.scopeName} text`,
         scope: r.disclosure ? `The whole ${r.scopeName}, as stated by the publisher` : "",
         checkedNote: `Checked ${r.textLength.toLocaleString()} characters of visible ${r.scopeName} text for a labelled disclosure.`,
       }));
@@ -173,14 +177,16 @@
   function cardsForImages(results, scopeName) {
     const present = results.filter(r => r.present);
     const unreadable = results.filter(r => r.error);
-    const cards = present.map(r => ({ ...evidence({ kind: KIND.SIGNED, status: STATUS.UNAVAILABLE, statusText: "Present, unverified",
+    const cards = present.map(r => ({ ...evidence({ kind: KIND.SIGNED, status: STATUS.UNAVAILABLE, statusText: STATUS_LABEL.CREDENTIALS_PRESENT,
       title: "Content Credentials embedded in an article image",
       detail: `A C2PA manifest store was found (${r.how}). Validate the signature with Content Credentials Verify before relying on its claims.`,
       sourceUrl: r.url, sourceLabel: "Image file", scope: `This image only, not the ${scopeName} text` }),
+      anchor: { type: "image", url: r.url },
       actions: [{ label: "Open Content Credentials Verify", onClick: () => openTab(VERIFY_URL) }] }));
     if (!present.length) {
       const checked = results.length - unreadable.length;
       cards.push(evidence({ kind: KIND.UNKNOWN, status: checked ? STATUS.MISSING : STATUS.UNAVAILABLE,
+        statusText: checked ? STATUS_LABEL.NOTHING_FOUND : STATUS_LABEL.COULD_NOT_CHECK,
         title: checked ? `No Content Credentials in ${checked} ${checked === 1 ? "image" : "images"} checked` : "Article images could not be checked",
         detail: (unreadable.length ? `${unreadable.length} ${unreadable.length === 1 ? "image was" : "images were"} unreadable (${[...new Set(unreadable.map(u => u.error))].join("; ")}). ` : "")
           + "Platforms often strip credentials on upload, so this says nothing about how the images were made.",
@@ -197,7 +203,7 @@
     if (r.entries?.length) {
       return r.entries.map(e => {
         const isAI = e.type === "ai", isDub = e.type === "dubbed";
-        return { ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, title: `YouTube label: ${e.label}`,
+        return { ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, statusText: STATUS_LABEL.LABEL_FOUND, title: `YouTube label: ${e.label}`,
           detail: isAI
             ? `Shown by YouTube under “How this was made” because the uploader disclosed altered or synthetic content. It does not say which tool was used or how much of the ${noun} is generated.`
             : isDub
@@ -207,13 +213,13 @@
           scope: isAI
             ? `The whole ${noun}. YouTube does not mark a segment, so the label applies to all of it.`
             : isDub ? "Audio tracks in some languages only. The original video is not covered by this entry." : `This ${noun}, as stated by YouTube.` }),
-          quote: e.description || "", actions: helpAction(e.helpUrl) };
+          quote: e.description || "", anchor: e.anchor || null, actions: helpAction(e.helpUrl) };
       });
     }
     if (r.legacyMarker) {
-      return [{ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, title: "YouTube disclosure label is visible",
+      return [{ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, statusText: STATUS_LABEL.LABEL_FOUND, title: "YouTube disclosure label is visible",
         detail: "Shown by YouTube in the video details.", sourceUrl: url, sourceLabel: `${noun[0].toUpperCase() + noun.slice(1)} on YouTube`,
-        scope: `The whole ${noun}. YouTube does not mark a segment, so the label applies to all of it.` }), quote: r.legacyMarker }];
+        scope: `The whole ${noun}. YouTube does not mark a segment, so the label applies to all of it.` }), quote: r.legacyMarker, anchor: r.legacyMarkerAnchor || null }];
     }
     if (!r.descriptionLoaded) {
       return [evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: `The ${noun}'s description has not loaded`,
@@ -222,45 +228,47 @@
           : "Wait for the title and description to appear, then check again.",
         sourceUrl: url, sourceLabel: `${noun[0].toUpperCase() + noun.slice(1)} on YouTube` })];
     }
-    return [evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, title: `No “How this was made” label on this ${noun}`,
+    return [evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, statusText: STATUS_LABEL.NOTHING_FOUND, title: `No “How this was made” label on this ${noun}`,
       detail: `YouTube adds that section to the description when the uploader discloses altered or synthetic content. None is attached to this ${noun}, including in the collapsed part of the description. ${notProof}`,
       sourceUrl: url, sourceLabel: `${noun[0].toUpperCase() + noun.slice(1)} on YouTube` })];
   }
 
   // ---- Summary line, clipboard copy, toolbar badge ---------------------------
-  let lastPageCards = [];
+  let lastPageCards = [], lastPageMeta = {};
+  // One line of what was found, in badge vocabulary. A presence-only C2PA hit is never called "signed".
   function summarise(cards) {
-    const found = cards.filter(c => c.status === STATUS.FOUND || c.status === STATUS.INVALID || c.statusText === "Weak");
+    // Hand-off cards are offers, not checks, so they never count as "could not check".
+    const real = cards.filter(c => c.statusText !== "Hand-off");
+    const found = real.filter(c => c.status === STATUS.FOUND || c.status === STATUS.INVALID || c.statusText === "Weak byline" || c.statusText === STATUS_LABEL.CREDENTIALS_PRESENT);
     if (!found.length) {
-      const partial = cards.find(c => c.status === STATUS.UNAVAILABLE);
-      return partial ? "Could not check this page fully" : "No byline, disclosure or credentials found";
+      const imageOnly = real.length > 0 && real.every(c => c.scope === "This image file");
+      if (real.some(c => c.status === STATUS.UNAVAILABLE)) return imageOnly ? "Could not check this image" : "Could not check this page fully";
+      return imageOnly ? "No Content Credentials in this image" : "No byline, disclosure or credentials found";
     }
-    const bits = found.slice(0, 3).map(c => c.title.replace(/^Published byline: /, "Byline: ").replace(/^(YouTube|Instagram|Facebook|Threads|TikTok|Pinterest|LinkedIn) label: /, "$1: ").replace(/^(Instagram|Facebook|Threads|TikTok|Pinterest|LinkedIn|X|Vimeo) account: /, "Account: ").replace(/^Explicit AI-use disclosure in .*/, "AI-use disclosure").replace(/^Content Credentials embedded in an article image$/, "Signed image"));
-    return bits.join(" · ") + (found.length > 3 ? ` · +${found.length - 3} more` : "");
+    // A disclosure that covers only part of the piece says so in the one-liner too.
+    const narrow = c => (/^Explicit AI-use disclosure in / .test(c.title) && /\bonly\b/i.test(c.scope || "")) ? ` (${c.scope.charAt(0).toLowerCase() + c.scope.slice(1)})` : "";
+    const short = c => c.title
+      .replace(/^Published byline: /, "Byline: ")
+      .replace(/^(YouTube|Instagram|Facebook|Threads|TikTok|Pinterest|LinkedIn) label: /, "$1: ")
+      .replace(/^(Instagram|Facebook|Threads|TikTok|Pinterest|LinkedIn|X|Vimeo) account: /, "Account: ")
+      .replace(/^Explicit AI-use disclosure in .*/, "AI-use disclosure")
+      .replace(/^Content Credentials embedded in an article image$/, STATUS_LABEL.CREDENTIALS_PRESENT) + narrow(c);
+    return found.slice(0, 3).map(short).join(" · ") + (found.length > 3 ? ` · +${found.length - 3} more` : "");
   }
-  function showSummary(cards) {
+  function showSummary(cards, meta) {
     lastPageCards = cards;
+    lastPageMeta = meta || lastPageMeta;
     const box = $("#summary-page"); box.hidden = false;
     $("#summary-page-text").textContent = summarise(cards);
     const copy = $("#copy-page"); copy.textContent = "Copy summary"; copy.disabled = false;
   }
-  function summaryText(cards, url) {
-    const lines = [`IsItAI · ${url || ""}`.trim()];
-    for (const c of cards) {
-      lines.push(`- [${c.kind} · ${c.statusText || STATUS_TEXT[c.status] || c.status}] ${c.title}`);
-      if (c.quote) lines.push(`  “${c.quote}”`);
-      if (c.detail) lines.push(`  ${c.detail}`);
-      if (c.sourceUrl) lines.push(`  Source: ${c.sourceUrl}`);
-      if (c.scope) lines.push(`  Applies to: ${c.scope}`);
-    }
-    lines.push("Absence of evidence is not evidence of human-only authorship.");
-    return lines.join("\n");
-  }
+  // The report is built only from text already on the cards; nothing is fetched. Hand-off cards
+  // (a pointer to a second-opinion site) are not findings, so they are left out.
   async function copySummary() {
     const button = $("#copy-page");
     try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      await navigator.clipboard.writeText(summaryText(lastPageCards, tab?.url));
+      const report = summaryText(lastPageCards.filter(c => c.statusText !== "Hand-off"), { ...lastPageMeta, checkedAt: new Date().toISOString() });
+      await navigator.clipboard.writeText(report);
       button.textContent = "Copied";
     } catch {
       button.textContent = "Copy failed";
@@ -273,12 +281,24 @@
     let text = "·", color = "#6b7280";
     if (cards.some(c => c.status === STATUS.INVALID)) { text = "!"; color = "#b91c1c"; }
     else if (cards.some(c => c.kind === KIND.PLATFORM && c.status === STATUS.FOUND)) { text = "AI"; color = "#4f46e5"; }
-    else if (cards.some(c => c.kind === KIND.SIGNED && (c.status === STATUS.FOUND || c.statusText === "Present, unverified"))) { text = "SIG"; color = "#15803d"; }
+    else if (cards.some(c => c.kind === KIND.SIGNED && (c.status === STATUS.FOUND || c.statusText === STATUS_LABEL.CREDENTIALS_PRESENT))) { text = "SIG"; color = "#15803d"; }
     else if (cards.every(c => c.status === STATUS.UNAVAILABLE)) { text = ""; }
     try {
       await chrome.action.setBadgeBackgroundColor({ tabId, color });
       await chrome.action.setBadgeText({ tabId, text });
+      await chrome.action.setTitle({ tabId, title: "IsItAI: check this page" });
     } catch { /* badge is cosmetic */ }
+  }
+
+  // ---- Show on page ------------------------------------------------------------------
+  // Injects highlight.js's self-contained function into the active tab with the card's anchor.
+  async function showOnPage(anchor, button) {
+    const label = button.textContent;
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: self.IsItAI.highlightOnPage, args: [anchor] });
+      if (!result?.found) { button.textContent = "Not visible on page"; setTimeout(() => { button.textContent = label; }, 3000); }
+    } catch { button.textContent = "Could not reach the page"; setTimeout(() => { button.textContent = label; }, 3000); }
   }
 
   // ---- Social and video platforms -----------------------------------------------
@@ -327,7 +347,7 @@
     }
     if (r.account) {
       const name = r.account.displayName && r.account.displayName.toLowerCase() !== r.account.handle.toLowerCase() ? `${r.account.displayName} (@${r.account.handle})` : `@${r.account.handle}`;
-      cards.push(evidence({ kind: KIND.ATTRIBUTION, status: STATUS.FOUND, title: `${r.platformName} account: ${name}`,
+      cards.push(evidence({ kind: KIND.ATTRIBUTION, status: STATUS.FOUND, statusText: STATUS_LABEL.BYLINE_FOUND, title: `${r.platformName} account: ${name}`,
         detail: `From ${r.account.via}. The account that posted this is the attribution; it says nothing about how the ${r.noun} was made.`,
         sourceUrl: safeHttpUrl(r.account.profileUrl) || url, sourceLabel: safeHttpUrl(r.account.profileUrl) ? "Account profile" : `${r.noun} on ${r.platformName}`, scope: `This ${r.noun}` }));
     } else {
@@ -336,13 +356,13 @@
     if (r.labels?.length) {
       const chip = r.labels.find(l => l.via === "label shown on the post") || r.labels[0];
       const sheet = r.labels.find(l => l !== chip && l.via === "platform explanation text");
-      cards.push({ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, title: `${r.platformName} label: ${chip.quote}`,
+      cards.push({ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, statusText: STATUS_LABEL.LABEL_FOUND, title: `${r.platformName} label: ${chip.quote}`,
         detail: (sheet ? "" : `${r.platformName} applies this when the creator discloses AI use or when the file carried AI-generation metadata (C2PA/IPTC). Open the label to see which.`) + " Shown from the " + chip.via + ".",
         sourceUrl: url, sourceLabel: `${r.noun[0].toUpperCase() + r.noun.slice(1)} on ${r.platformName}`,
         scope: `This ${r.noun}${chip.scope === "page" ? " or another item visible on this page" : ""}` }),
-        quote: sheet ? sheet.quote : "" });
+        quote: sheet ? sheet.quote : "", anchor: chip.anchor || null });
     } else if (r.hasLabels) {
-      cards.push({ ...evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, title: `No ${r.platformName} AI label in the current view`,
+      cards.push({ ...evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, statusText: STATUS_LABEL.NOTHING_FOUND, title: `No ${r.platformName} AI label in the current view`,
         detail: `${r.platformName} shows its label ${r.where}. None was found in the rendered page. ${notProof} If the label is visible and this still says missing, use “Copy page diagnostic” and share it so the reader can be tuned.`,
         sourceUrl: url, sourceLabel: `${r.noun[0].toUpperCase() + r.noun.slice(1)} on ${r.platformName}` }), actions: [diag] });
     } else {
@@ -350,8 +370,8 @@
         detail: r.note || `${r.platformName} does not label AI-generated media.`, sourceUrl: url, sourceLabel: `${r.noun[0].toUpperCase() + r.noun.slice(1)} on ${r.platformName}` }));
     }
     if (r.captionDisclosure) {
-      cards.push({ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, title: "Creator's disclosure in the caption",
-        sourceUrl: url, sourceLabel: `${r.noun[0].toUpperCase() + r.noun.slice(1)} on ${r.platformName}`, scope: `This ${r.noun}, as stated by the creator` }), quote: r.captionDisclosure });
+      cards.push({ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, statusText: STATUS_LABEL.DISCLOSURE_FOUND, title: "Creator's disclosure in the caption",
+        sourceUrl: url, sourceLabel: `${r.noun[0].toUpperCase() + r.noun.slice(1)} on ${r.platformName}`, scope: `This ${r.noun}, as stated by the creator` }), quote: r.captionDisclosure, anchor: r.captionDisclosureAnchor || null });
     }
     return cards;
   }
@@ -371,7 +391,7 @@
       if (!result || typeof result !== "object") throw new Error("The page returned no result");
       if (result.type === "youtube" || result.type === "platform") {
         const cards = result.type === "youtube" ? cardsForYouTube(result) : cardsForPlatform(result, tab.id);
-        renderCards(list, cards); showSummary(cards); setBadge(tab.id, cards);
+        renderCards(list, cards); showSummary(cards, { title: tab.title || result.title || "", url: tab.url }); setBadge(tab.id, cards);
         return;
       }
       let cards = cardsForArticle(result);
@@ -382,7 +402,7 @@
         cards = [...cards, ...cardsForImages(images || [], result.scopeName)];
         renderCards(list, cards);
       }
-      showSummary(cards); setBadge(tab.id, cards);
+      showSummary(cards, { title: tab.title || result.title || "", url: tab.url }); setBadge(tab.id, cards);
     } catch (err) {
       renderCards(list, [evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: "This page could not be checked",
         detail: explainPageError(err?.message, tab?.url) })]);
@@ -453,7 +473,7 @@
       }
       const cards = cardsForYouTube({ type: "youtube", canonicalUrl: yt.canonicalUrl, pageUrl: watchUrl, videoKind: yt.kind,
         entries: parsed.entries, sectionFound: parsed.entries.length > 0, legacyMarker: null, descriptionLoaded: true });
-      if (parsed.title) cards.unshift(evidence({ kind: KIND.ATTRIBUTION, status: STATUS.FOUND, title: `Video: ${parsed.title}`,
+      if (parsed.title) cards.unshift(evidence({ kind: KIND.ATTRIBUTION, status: STATUS.FOUND, statusText: "Video found", title: `Video: ${parsed.title}`,
         detail: "Title as published on YouTube. The uploader's channel is the attribution; open the video to see it.",
         sourceUrl: yt.canonicalUrl, sourceLabel: "Video on YouTube", scope: `This ${what}` }));
       cards[cards.length - 1].actions = [...(cards[cards.length - 1].actions || []), openAction("Open video", yt.canonicalUrl)];
@@ -476,25 +496,26 @@
   };
   const actionWord = a => ACTION_WORDS[a] || a.replace(/^c2pa\./, "").replace(/_/g, " ");
 
-  function cardsForVerifiedImage(v, file) {
-    const source = `${file.name} (local file)`;
+  // source = { label, name, mime, url } describes where the bytes came from: a dropped file
+  // ({ label: "C.jpg (local file)", url: null }) or a fetched image ({ label: "photo.jpg from cdn.example", url }).
+  function cardsForVerifiedImage(v, source) {
     const signer = v.signer?.issuer || v.signer?.commonName || "an unnamed signer";
     const when = v.signer?.time ? ` on ${new Date(v.signer.time).toLocaleString()}` : "";
     const gen = v.claimGenerator ? ` Recorded by ${v.claimGenerator}.` : "";
+    const meta = { sourceLabel: source.label, sourceUrl: source.url, scope: "This image file" };
     const cards = [];
     if (v.validationState === "Invalid" || v.failures?.length) {
-      cards.push(evidence({ kind: KIND.SIGNED, status: STATUS.INVALID, title: "Content Credentials are invalid",
-        detail: `The signature or the signed data does not check out (${v.failures.map(f => f.code).join(", ") || "validation failed"}). The file may have been altered after signing, or the credentials were tampered with. Treat every recorded claim as unverified.`,
-        sourceLabel: source, scope: "This image file" }));
+      const why = describeInvalidCredentials((v.failures || []).map(f => f.code));
+      cards.push(evidence({ kind: KIND.SIGNED, status: STATUS.INVALID, statusText: STATUS_LABEL.INVALID, title: why.title, detail: why.detail, ...meta }));
     } else {
       const trusted = v.validationState === "Trusted";
-      cards.push(evidence({ kind: KIND.SIGNED, status: STATUS.FOUND, statusText: trusted ? "Valid, trusted signer" : "Valid signature",
+      cards.push(evidence({ kind: KIND.SIGNED, status: STATUS.FOUND, statusText: trusted ? STATUS_LABEL.SIGNER_TRUSTED : STATUS_LABEL.SIGNATURE_VALID,
         title: trusted ? `Content Credentials verified, signed by ${signer}` : `Content Credentials signed by ${signer}`,
         detail: (trusted
           ? `The signature is valid${when} and the signer is on the loaded trust list, so the recorded claims below are authenticated.`
           : `The signature is valid${when}, so the claims below have not been altered since signing. No trust list is loaded, so the signer's identity is as stated in its certificate and has not been checked against a known list.`) + gen
           + (v.signer?.revoked ? " The signing certificate has been revoked." : ""),
-        sourceLabel: source, scope: "This image file" }));
+        ...meta }));
     }
     if (v.actions?.length) {
       const lines = v.actions.slice(0, 8).map(a => {
@@ -508,11 +529,59 @@
         statusText: v.failures?.length ? "Unverified claims" : (ai ? "AI use recorded" : "Recorded"),
         title: ai ? "The creator recorded generative AI use" : "Recorded creation and editing steps",
         detail: lines.join(" · ") + (v.actions.length > 8 ? ` · and ${v.actions.length - 8} more` : "") + (v.ingredientCount ? `. ${v.ingredientCount} ingredient file(s) referenced.` : "."),
-        sourceLabel: source, scope: ai ? "This image file, as declared by its creator" : "This image file" }) });
+        ...meta, scope: ai ? "This image file, as declared by its creator" : "This image file" }) });
     } else {
-      cards.push(evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, title: "No creation or editing actions recorded",
-        detail: "The manifest carries no c2pa.actions assertion, so it does not say how the image was made.", sourceLabel: source, scope: "This image file" }));
+      cards.push(evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, statusText: STATUS_LABEL.NOTHING_FOUND, title: "No creation or editing actions recorded",
+        detail: "The manifest carries no c2pa.actions assertion, so it does not say how the image was made.", ...meta }));
     }
+    return cards;
+  }
+
+  // Reverse image search is an opt-in hand-off: only offered when nothing is embedded and the image
+  // has a public http(s) address. Clicking sends that address, and nothing else, to the third party.
+  function reverseSearchActions(url) {
+    const enc = encodeURIComponent(url);
+    return [
+      { label: "Search with Google Lens", onClick: () => openTab(`https://lens.google.com/uploadbyurl?url=${enc}`) },
+      { label: "Search with TinEye", onClick: () => openTab(`https://tineye.com/search?url=${enc}`) },
+    ];
+  }
+
+  // Shared by the Image tab (dropped file) and the right-click handler (file fetched inside the page).
+  // Every state is reported distinctly: nothing embedded, container present but verifier missing or
+  // failing, container unreadable, signature invalid, signature valid, signer trusted.
+  async function verifyBytes(bytes, source) {
+    const handoff = { label: "Open Content Credentials Verify", onClick: () => openTab(VERIFY_URL) };
+    const result = detectC2PA(bytes);
+    const cards = [];
+    const scope = "This image file";
+    const url = safeHttpUrl(source.url) || null;
+    if (result.format === "unknown") {
+      cards.push(evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, statusText: STATUS_LABEL.COULD_NOT_CHECK, title: "Unrecognised image format",
+        detail: `${source.name} is not a JPEG, PNG, WebP, GIF, HEIC or AVIF file, so Content Credentials could not be checked.`,
+        sourceLabel: source.label, sourceUrl: url }));
+    } else if (!result.present) {
+      cards.push({ ...evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, statusText: STATUS_LABEL.NOTHING_FOUND, title: "No Content Credentials embedded",
+        detail: `The ${result.format.toUpperCase()} container holds no C2PA manifest. Credentials may have been stripped by a platform, or never attached. This says nothing about whether the image was AI-generated.`
+          + (url ? " Reverse image search can show where else this image appears. Opens a third-party site with this image's address; nothing else is sent." : ""),
+        sourceLabel: source.label, sourceUrl: url, scope }), actions: url ? reverseSearchActions(url) : [] });
+    } else {
+      const verified = self.C2PAVerifier ? await self.C2PAVerifier.verify(bytes, source.mime || "") : null;
+      if (verified && verified.found) {
+        cards.push(...cardsForVerifiedImage(verified, { ...source, url }));
+      } else if (verified && verified.found === false) {
+        cards.push(evidence({ kind: KIND.UNKNOWN, status: STATUS.INVALID, statusText: STATUS_LABEL.INVALID, title: "Content Credentials container is unreadable",
+          detail: `A C2PA segment was found (${result.how}) but the verifier could not parse a manifest from it, so the credentials are malformed or truncated.`,
+          sourceLabel: source.label, sourceUrl: url, scope }));
+      } else {
+        cards.push(evidence({ kind: KIND.SIGNED, status: STATUS.UNAVAILABLE, statusText: STATUS_LABEL.CREDENTIALS_PRESENT, title: "Content Credentials are embedded",
+          detail: `A C2PA manifest store was found (${result.how}). ${verified?.error ? `Local verification failed (${verified.error}).` : "The local verifier is not built into this copy of the extension (run npm run build:c2pa)."} Validate the signature with Content Credentials Verify before relying on its claims.`,
+          sourceLabel: source.label, sourceUrl: url, scope }));
+      }
+    }
+    cards.push({ ...evidence({ kind: KIND.SIGNED, status: STATUS.UNAVAILABLE, statusText: "Hand-off", title: "Second opinion: Content Credentials Verify",
+      detail: "This extension does not upload your file. To cross-check the signature and see thumbnails of each ingredient, drop the same file on the Verify site yourself.",
+      sourceUrl: VERIFY_URL, sourceLabel: "verify.contentauthenticity.org" }), actions: [handoff] });
     return cards;
   }
 
@@ -521,40 +590,13 @@
     if (!file) return;
     list.setAttribute("aria-busy", "true");
     renderCards(list, [evidence({ kind: KIND.SIGNED, status: "loading", title: `Reading ${file.name}…` })]);
-    const handoff = { label: "Open Content Credentials Verify", onClick: () => openTab(VERIFY_URL) };
     try {
       if (file.size > MAX_IMAGE_BYTES) throw new Error(`File is larger than ${MAX_IMAGE_BYTES / 1024 / 1024} MB`);
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const result = detectC2PA(bytes);
-      const cards = [];
-      if (result.format === "unknown") {
-        cards.push(evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: "Unrecognised image format",
-          detail: `${file.name} is not a JPEG, PNG, WebP, GIF, HEIC or AVIF file, so Content Credentials could not be checked.` }));
-      } else if (!result.present) {
-        cards.push(evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, title: "No Content Credentials embedded",
-          detail: `The ${result.format.toUpperCase()} container holds no C2PA manifest. Credentials may have been stripped by a platform, or never attached. This says nothing about whether the image was AI-generated.`,
-          sourceLabel: `${file.name} (local file)`, scope: "This image file" }));
-      } else {
-        renderCards(list, [evidence({ kind: KIND.SIGNED, status: "loading", title: "Content Credentials found. Verifying the signature on this device…" })]);
-        const verified = self.C2PAVerifier ? await self.C2PAVerifier.verify(bytes, file.type || "") : null;
-        if (verified && verified.found) {
-          cards.push(...cardsForVerifiedImage(verified, file));
-        } else if (verified && verified.found === false) {
-          cards.push(evidence({ kind: KIND.UNKNOWN, status: STATUS.INVALID, title: "Content Credentials container is unreadable",
-            detail: `A C2PA segment was found (${result.how}) but the verifier could not parse a manifest from it, so the credentials are malformed or truncated.`,
-            sourceLabel: `${file.name} (local file)`, scope: "This image file" }));
-        } else {
-          cards.push({ ...evidence({ kind: KIND.SIGNED, status: STATUS.UNAVAILABLE, statusText: "Present, unverified", title: "Content Credentials are embedded",
-            detail: `A C2PA manifest store was found (${result.how}). ${verified?.error ? `Local verification failed (${verified.error}).` : "The local verifier is not installed."} Validate the signature with Content Credentials Verify before relying on its claims.`,
-            sourceLabel: `${file.name} (local file)`, scope: "This image file" }) });
-        }
-      }
-      cards.push({ ...evidence({ kind: KIND.SIGNED, status: STATUS.UNAVAILABLE, statusText: "Hand-off", title: "Second opinion: Content Credentials Verify",
-        detail: "This extension does not upload your file. To cross-check the signature and see thumbnails of each ingredient, drop the same file on the Verify site yourself.",
-        sourceUrl: VERIFY_URL, sourceLabel: "verify.contentauthenticity.org" }), actions: [handoff] });
-      renderCards(list, cards);
+      renderCards(list, [evidence({ kind: KIND.SIGNED, status: "loading", title: "Checking for Content Credentials on this device…" })]);
+      renderCards(list, await verifyBytes(bytes, { label: `${file.name} (local file)`, name: file.name, mime: file.type, url: null }));
     } catch (err) {
-      renderCards(list, [evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: "The image could not be read",
+      renderCards(list, [evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, statusText: STATUS_LABEL.COULD_NOT_CHECK, title: "The image could not be read",
         detail: `${err?.message || "Unknown error"}. Choose the file again.` })]);
     } finally {
       list.setAttribute("aria-busy", "false");
@@ -595,6 +637,47 @@
   $("#help-footer").addEventListener("click", () => showHelp(true));
   $("#help-dismiss").addEventListener("click", () => { showHelp(false); $("#check-page").focus(); });
 
+  // ---- Right-click hand-off ---------------------------------------------------------
+  // background.js stores one pendingRequest per click. Consume it on open; run its handler if the
+  // request is for this tab and fresh, otherwise behave as a normal popup open.
+  const ui = {
+    renderCards: cards => renderCards($("#results-page"), cards),
+    cardsForArticle, openTab, VERIFY_URL, evidence, KIND, STATUS, verifyBytes,
+  };
+  async function takePendingRequest() {
+    try {
+      const { pendingRequest } = await chrome.storage.session.get("pendingRequest");
+      if (!pendingRequest) return null;
+      await chrome.storage.session.remove("pendingRequest");
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab || !isPendingActionable(pendingRequest, tab.id, Date.now())) return null;
+      const handler = self.IsItAI?.handlers?.[pendingRequest.kind];
+      return handler ? { request: pendingRequest, tab, handler } : null;
+    } catch { return null; }
+  }
+  async function runPending({ request, tab, handler }) {
+    selectTab("page");
+    autoRan = true;
+    const button = $("#check-page"), list = $("#results-page");
+    $("#summary-page").hidden = true;
+    setBusy(button, list, true);
+    renderCards(list, [evidence({ kind: KIND.UNKNOWN, status: "loading", title: "Reading the current tab…" })]);
+    try {
+      const cards = await handler(request, tab, ui);
+      if (Array.isArray(cards)) { renderCards(list, cards); showSummary(cards, { title: tab.title || "", url: tab.url }); setBadge(tab.id, cards); }
+    } catch (err) {
+      renderCards(list, [evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: "This page could not be checked",
+        detail: explainPageError(err?.message, tab?.url) })]);
+    } finally {
+      setBusy(button, list, false);
+      button.textContent = "Check again";
+    }
+  }
+  async function startup() {
+    const pending = await takePendingRequest();
+    if (pending) await runPending(pending); else autoRunIfPossible();
+  }
+
   // ---- Wiring --------------------------------------------------------------------
   $("#check-page").addEventListener("click", checkPage);
   $("#copy-page").addEventListener("click", copySummary);
@@ -611,6 +694,6 @@
   selectTab(tabs.some(t => t.dataset.panel === initial) ? initial : "page");
   if (!seenHowTo) showHelp(true);
   describeTarget();
-  autoRunIfPossible();
+  startup();
   for (const tab of tabs) tab.addEventListener("click", () => { if (tab.dataset.panel === "page") autoRunIfPossible(); });
 })();

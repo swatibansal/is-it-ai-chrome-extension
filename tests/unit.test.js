@@ -116,7 +116,122 @@ test("detectPlatform recognises social and video hosts and extracts handles", ()
   assert.equal(lib.detectPlatform("https://vimeo.com/123456").id, "vimeo");
   assert.equal(lib.detectPlatform("https://www.pinterest.com/pin/1234/").noun, "Pin");
   assert.equal(lib.detectPlatform("https://www.linkedin.com/posts/someone_activity-1-abc").id, "linkedin");
+  assert.equal(lib.detectPlatform("https://www.linkedin.com/pulse/linkedins-new-features-top-voices-collaborative-lysgaard-vind-lrujf"), null, "Pulse articles use the article reader");
   assert.equal(lib.detectPlatform("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), null, "YouTube has its own reader");
   assert.equal(lib.detectPlatform("https://example.com/instagram.com/reel/x"), null);
   assert.equal(lib.detectPlatform("not a url"), null);
+});
+
+test("STATUS_LABEL carries the evidence-describing badge texts", () => {
+  assert.equal(lib.STATUS_LABEL.CREDENTIALS_PRESENT, "Credentials present, unverified");
+  assert.equal(lib.STATUS_LABEL.NOTHING_FOUND, "Nothing found");
+  assert.equal(lib.STATUS_LABEL.COULD_NOT_CHECK, "Could not check");
+});
+
+test("pendingRequestFromMenuClick maps a selection click to a passage request", () => {
+  const r = lib.pendingRequestFromMenuClick({ menuItemId: "isitai-passage", selectionText: "  Hello\n  world ", pageUrl: "https://a.test/post", frameId: 0 }, { id: 7, url: "https://a.test/post" }, 1000);
+  assert.deepEqual(r, { kind: "passage", tabId: 7, frameId: 0, pageUrl: "https://a.test/post", selectionText: "Hello world", createdAt: 1000 });
+  assert.equal(lib.pendingRequestFromMenuClick({ menuItemId: "isitai-passage", selectionText: "   " }, { id: 7 }, 1000), null, "empty selection is dropped");
+  const long = lib.pendingRequestFromMenuClick({ menuItemId: "isitai-passage", selectionText: "x".repeat(5000) }, { id: 7 }, 1000);
+  assert.equal(long.selectionText.length, 2000, "selection is clipped");
+});
+
+test("pendingRequestFromMenuClick maps an image click and rejects non-http images", () => {
+  const ok = lib.pendingRequestFromMenuClick({ menuItemId: "isitai-image", srcUrl: "https://cdn.test/a.jpg", pageUrl: "https://a.test/" }, { id: 3 }, 5);
+  assert.deepEqual(ok, { kind: "image", tabId: 3, frameId: 0, pageUrl: "https://a.test/", srcUrl: "https://cdn.test/a.jpg", createdAt: 5 });
+  const bad = lib.pendingRequestFromMenuClick({ menuItemId: "isitai-image", srcUrl: "data:image/png;base64,AAAA" }, { id: 3 }, 5);
+  assert.equal(bad.kind, "image"); assert.equal(bad.srcUrl, null); assert.equal(bad.error, "not-http");
+  assert.equal(lib.pendingRequestFromMenuClick({ menuItemId: "other" }, { id: 3 }, 5), null);
+  assert.equal(lib.pendingRequestFromMenuClick({ menuItemId: "isitai-image", srcUrl: "https://x.test/a.jpg" }, null, 5), null, "no tab, no request");
+});
+
+test("isPendingActionable requires the same tab and a fresh timestamp", () => {
+  const req = { kind: "passage", tabId: 7, createdAt: 10_000 };
+  assert.equal(lib.isPendingActionable(req, 7, 20_000), true);
+  assert.equal(lib.isPendingActionable(req, 8, 20_000), false, "other tab");
+  assert.equal(lib.isPendingActionable(req, 7, 10_000 + 60_000), false, "60 s is too old");
+  assert.equal(lib.isPendingActionable(req, 7, 9_000), false, "clock went backwards");
+  assert.equal(lib.isPendingActionable(null, 7, 20_000), false);
+});
+
+test("summaryText groups findings, gaps and unchecked items with sources and scopes", () => {
+  const S = lib.STATUS, L = lib.STATUS_LABEL;
+  const text = lib.summaryText([
+    { kind: "Attribution", status: S.FOUND, statusText: L.BYLINE_FOUND, title: "Published byline: Jane", sourceUrl: "https://a.test/jane", scope: "This article" },
+    { kind: "Platform disclosure", status: S.FOUND, statusText: L.DISCLOSURE_FOUND, title: "Explicit AI-use disclosure in the article text", quote: "This article was drafted with AI.", sourceUrl: "https://a.test/post", scope: "The whole article" },
+    { kind: "Unknown", status: S.MISSING, title: "No Content Credentials in 3 images checked", scope: "Images in this article" },
+    { kind: "Unknown", status: S.UNAVAILABLE, title: "2 images were unreadable", scope: "Images in this article" },
+  ], { title: "A post", url: "https://a.test/post", checkedAt: "2026-12-09T10:00:00.000Z" });
+  assert.equal(text, [
+    "IsItAI check · A post", "https://a.test/post", "Checked 2026-12-09T10:00:00.000Z", "",
+    "Found",
+    "- Byline found · Published byline: Jane · Source: https://a.test/jane · Applies to: This article",
+    "- Disclosure found · Explicit AI-use disclosure in the article text · “This article was drafted with AI.” · Source: https://a.test/post · Applies to: The whole article",
+    "", "Nothing found", "- No Content Credentials in 3 images checked · Applies to: Images in this article",
+    "", "Could not check", "- 2 images were unreadable · Applies to: Images in this article",
+    "", "Absence of evidence is not evidence of human-only authorship. Generated by IsItAI, a local-first extension.",
+  ].join("\n"));
+  assert.ok(!lib.summaryText([], { url: "https://a.test" }).includes("Found\n"), "empty sections are omitted");
+});
+
+test("disclosureScope classifies what a disclosure covers", () => {
+  assert.equal(lib.disclosureScope("Editor's note: Illustrations for this article were generated with Midjourney."), "images");
+  assert.equal(lib.disclosureScope("This article was translated with AI."), "translation");
+  assert.equal(lib.disclosureScope("The audio version of this story was produced with ElevenLabs."), "audio");
+  assert.equal(lib.disclosureScope("AI disclosure: the key takeaways summary was generated with AI."), "summary");
+  assert.equal(lib.disclosureScope("This article was drafted with AI and edited by a human."), "text");
+  assert.equal(lib.disclosureScope("AI disclosure: ChatGPT was used."), "whole");
+  assert.equal(lib.scopeText("images"), "Images in this article only");
+  assert.equal(lib.scopeText("text"), "This article's text");
+  assert.equal(lib.scopeText("whole"), "This article");
+  assert.equal(lib.scopeCoversText("images"), false);
+  assert.equal(lib.scopeCoversText("text"), true);
+  assert.equal(lib.scopeCoversText("whole"), true);
+});
+
+test("normaliseDate and describeDates", () => {
+  assert.equal(lib.normaliseDate("2025-03-04T10:20:00Z"), "2025-03-04");
+  assert.equal(lib.normaliseDate("March 4, 2025"), "2025-03-04");
+  assert.equal(lib.normaliseDate("not a date"), null);
+  assert.equal(lib.normaliseDate(""), null);
+  assert.equal(lib.describeDates({ published: "2025-03-04", modified: "2025-03-09" }), "Published 2025-03-04, updated 2025-03-09");
+  assert.equal(lib.describeDates({ published: "2025-03-04", modified: "2025-03-04" }), "Published 2025-03-04");
+  assert.equal(lib.describeDates({ published: "2022-09-13", modified: "2022-09-12" }), "Published 2022-09-13", "a modified date before publication is ignored (seen on dailymaverick.co.za)");
+  assert.equal(lib.describeDates({ published: null, modified: "2025-03-09" }), "Updated 2025-03-09");
+  assert.equal(lib.describeDates({}), null);
+});
+
+test("findDisclosure: wording seen on live pages in December 2026", () => {
+  const ap = "This story was generated by Automated Insights (http://automatedinsights.com/ap) using data from Zacks Investment Research. Access a Zacks stock report on OLLI at https://www.zacks.com/ap/OLLI";
+  assert.equal(lib.findDisclosure(ap), ap, "AP earnings snapshot on chron.com");
+  const benzinga = "This article was generated by Benzinga's automated content engine and reviewed by an editor.";
+  assert.equal(lib.findDisclosure(benzinga), benzinga);
+  const cnet = "Correction: An earlier version of this article was assisted by an AI engine and it mischaracterized some aspects of CDs, savings accounts and loan payments.";
+  assert.equal(lib.findDisclosure(cnet), cnet, "CNET compound-interest correction");
+  const maverick = "PS: The two images in the header for this article were created by the author in Midjourney, using the prompt, “Angry artist”.";
+  assert.equal(lib.findDisclosure(maverick), maverick, "Daily Maverick postscript");
+  assert.equal(lib.disclosureScope(maverick), "images");
+  assert.equal(lib.findDisclosure("This blog post was written with AI 🤖"), "This blog post was written with AI 🤖", "next-topic.com heading");
+  const bankrate = "Our writers and editors used an in-house natural language generation platform to assist with portions of this article, allowing them to focus on adding information that is uniquely helpful.";
+  assert.equal(lib.findDisclosure(bankrate), bankrate, "Bankrate NLG variant");
+  const early = "[Editor's note: We attempted to make the artwork for this story on Midjourney, the header image shows a sampling of our hilariously bad results.]";
+  assert.equal(lib.findDisclosure(early), early, "bracketed editor's note");
+  const buzzfeed = "This article was collaboratively written by Jonah Peretti + Buzzy, our creative AI assistant.";
+  assert.equal(lib.findDisclosure(buzzfeed), buzzfeed, "BuzzFeed travel guides, March 2023");
+  assert.equal(lib.findDisclosure("This post was co-written with ChatGPT and edited by hand."), "This post was co-written with ChatGPT and edited by hand.");
+  assert.equal(lib.findDisclosure("We discuss how Automated Insights writes earnings stories for the AP."), null, "mentions are still not disclosures");
+  assert.equal(lib.findDisclosure("Our team used an AI tool to analyse the survey data for this report's charts."), null, "tool use that is not about writing this article");
+});
+
+test("describeInvalidCredentials tells an expired certificate apart from tampering", () => {
+  const expired = lib.describeInvalidCredentials(["signingCredential.expired"]);
+  assert.match(expired.title, /expired/); assert.match(expired.detail, /not by itself a sign of tampering/); assert.match(expired.detail, /signingCredential\.expired/);
+  const hash = lib.describeInvalidCredentials(["assertion.dataHash.mismatch"]);
+  assert.match(hash.title, /changed after signing/); assert.match(hash.detail, /edited, re-encoded or replaced/);
+  const both = lib.describeInvalidCredentials(["signingCredential.expired", "assertion.dataHash.mismatch"]);
+  assert.match(both.title, /changed after signing/, "a hash mismatch outranks an expired certificate");
+  assert.match(lib.describeInvalidCredentials(["signingCredential.revoked"]).title, /revoked/);
+  const other = lib.describeInvalidCredentials(["claimSignature.mismatch"]);
+  assert.equal(other.title, "Content Credentials are invalid"); assert.match(other.detail, /claimSignature\.mismatch/);
+  assert.match(lib.describeInvalidCredentials([]).detail, /validation failed/);
 });

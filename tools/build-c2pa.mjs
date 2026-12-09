@@ -2,7 +2,7 @@
 // Usage: npm run build:c2pa   (needs: npm i -D @contentauth/c2pa-web esbuild)
 import { build } from "esbuild";
 import { createRequire } from "node:module";
-import { copyFileSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { copyFileSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -45,5 +45,13 @@ for (const [rel, name] of [["dist/c2pa_worker.js", "c2pa_worker.js"], ["dist/res
   if (!existsSync(src)) throw new Error(`Missing ${rel} in @contentauth/c2pa-web@${version}`);
   copyFileSync(src, join(out, name));
 }
-writeFileSync(join(out, "c2pa-version.json"), JSON.stringify({ package: "@contentauth/c2pa-web", version, files: ["c2pa-verifier.bundle.js", "c2pa_worker.js", "c2pa_bg.wasm"] }, null, 2) + "\n");
+const FILES = ["c2pa-verifier.bundle.js", "c2pa_worker.js", "c2pa_bg.wasm"];
+writeFileSync(join(out, "c2pa-version.json"), JSON.stringify({ package: "@contentauth/c2pa-web", version, files: FILES }, null, 2) + "\n");
+
+// A release zip must never ship without the verifier: the popup would fall back to
+// "Credentials present, unverified" for every signed image. Fail the build instead.
+for (const name of FILES) {
+  const file = join(out, name);
+  if (!existsSync(file) || statSync(file).size === 0) throw new Error(`build:c2pa: extension/vendor/${name} missing after build`);
+}
 console.log(`built extension/vendor/ from @contentauth/c2pa-web@${version}`);

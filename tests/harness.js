@@ -38,12 +38,14 @@ function stageExtension(srcDir) {
   return dir;
 }
 
-async function launch(extDir) {
+async function launch(extDir, extra = {}) {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), "ce-profile-"));
+  const { args: extraArgs = [], ...rest } = extra; // e.g. recordVideo, viewport and --window-size for tools/record-demo.js
   const context = await chromium.launchPersistentContext(userData, {
     channel: "chromium",
     headless: process.env.HEADED ? false : true,
-    args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`],
+    args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`, ...extraArgs],
+    ...rest,
   });
   // Discover the extension id: wait for any extension page or compute from a probe tab.
   let extId = null;

@@ -22,6 +22,8 @@
     <li><strong>This page.</strong> Open an article or a YouTube video and click the toolbar icon. The check runs by itself and shows who is credited, any AI-use disclosure, and whether article images carry Content Credentials.</li>
     <li><strong>Link.</strong> Paste a YouTube link. The video's public page is read for its “How this was made” label without opening a tab.</li>
     <li><strong>Image.</strong> Drop an image file to verify its Content Credentials signature and see the recorded creation steps.</li>
+    <li><strong>Right-click.</strong> Select text in an article and choose <em>Check this passage with IsItAI</em> to see it beside the byline, dates and every disclosure with its scope. Right-click an image and choose <em>Verify this image with IsItAI</em> to verify the actual file.</li>
+    <li><strong>Show and share.</strong> <em>Show on page</em> outlines a finding where it sits on the page. <em>Copy summary</em> copies every finding with its source, scope and what could not be checked.</li>
   </ol>
   <p class="howto-try">Try it: <a href="https://www.youtube.com/shorts/KoOY36Glshc" target="_blank" rel="noopener noreferrer">a Short labelled “Made with AI”</a> · <a href="https://www.youtube.com/watch?v=ODyROOW1dCo" target="_blank" rel="noopener noreferrer">Google's Veo 3 video (only “Auto-dubbed”)</a> · <a href="https://github.com/contentauth/c2pa-rs/tree/main/sdk/tests/fixtures" target="_blank" rel="noopener noreferrer">signed test images (C.jpg, E-sig-CA.jpg)</a></p>
   <h3 class="howto-subtitle" id="labels-help">What the labels mean</h3>
@@ -29,9 +31,10 @@
     <div><dt><span class="chip" data-kind="attribution">Attribution</span></dt><dd>Who the publisher credits. A byline is a claim by the publisher, never proof of how the text was made.</dd></div>
     <div><dt><span class="chip" data-kind="platform">Platform disclosure</span></dt><dd>A statement by the publisher or platform, such as YouTube's “Made with AI” label or a disclosure line in an article.</dd></div>
     <div><dt><span class="chip" data-kind="signed">Signed provenance</span></dt><dd>Content Credentials (C2PA) embedded in a file. A valid signature proves the recorded steps were not altered; it does not by itself say who the signer is unless a trust list is loaded.</dd></div>
+    <div><dt><span class="status" data-status="found">Badge</span></dt><dd>The small badge on each card (Byline found, Disclosure found, Credentials present, Signature valid…) names the evidence found. It is never a judgement about the content.</dd></div>
     <div><dt><span class="chip" data-kind="unknown">Unknown</span></dt><dd>No evidence was found. This is never evidence of human authorship.</dd></div>
   </dl>
-  <p class="howto-privacy">Everything runs on this device. The only network request is the Link tab fetching the YouTube page you pasted. No scores, no uploads.</p>
+  <p class="howto-privacy">Everything runs on this device. The only network requests are the Link tab fetching the YouTube page you pasted and, if you click it, a reverse image search opened with an image's address. No scores, no uploads.</p>
   <button class="btn btn-primary" id="help-dismiss" type="button">Got it</button>
 </section>
 
@@ -94,6 +97,11 @@
 </template>
 
 <script src="lib.js"></script>
+<script src="pending.js"></script>
+<script src="highlight.js"></script>
+<script src="image-page.js"></script>
+<script src="passage-inspect.js"></script>
+<script src="passage.js"></script>
 <script src="vendor/c2pa-verifier.bundle.js"></script>
 <script src="popup.js"></script>
 </body>
