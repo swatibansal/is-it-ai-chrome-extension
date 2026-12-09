@@ -149,6 +149,22 @@ test("blog whose rel=author link says 'See full bio' falls back to the JSON-LD a
   assert.ok(disc, JSON.stringify(r)); assert.match(disc.detail, /assisted by an AI engine/);
 });
 
+test("LinkedIn Pulse article is read as an article: byline from JSON-LD, not a social-post check", async () => {
+  const html = fs.readFileSync(path.join(__dirname, "fixtures", "linkedin-pulse.html"), "utf8");
+  await context.route("https://www.linkedin.com/pulse/collaborative-articles-treasure-trove-abcde", route => route.fulfill({ status: 200, contentType: "text/html", body: html }));
+  const r = await checkPage("https://www.linkedin.com/pulse/collaborative-articles-treasure-trove-abcde", "page-linkedin-pulse");
+  assert.equal(r[0].kind, "Attribution"); assert.match(r[0].title, /Frederik S\. Lysgaard Vind/); assert.equal(r[0].source, "https://dk.linkedin.com/in/frederikvind");
+  assert.ok(!r.some(c => /LinkedIn AI label/.test(c.title)), JSON.stringify(r));
+  assert.ok(r.some(c => c.kind === "Unknown" && c.status === "Nothing found" && /disclosure/.test(c.title)), JSON.stringify(r));
+});
+
+test("blog co-written with an AI assistant: the self-describing sentence is a disclosure", async () => {
+  const r = await checkPage(`${origin}/blog-cowritten.html`, "page-blog-cowritten");
+  assert.equal(r[0].kind, "Attribution"); assert.match(r[0].title, /As Told to Buzzy/);
+  const disc = r.find(c => c.kind === "Platform disclosure");
+  assert.ok(disc, JSON.stringify(r)); assert.match(disc.detail, /collaboratively written by Jonah Peretti \+ Buzzy/);
+});
+
 test("blog with a generic staff byline and almost no readable text", async () => {
   const r = await checkPage(`${origin}/blog-staff-byline.html`, "page-blog-staff");
   assert.equal(r[0].kind, "Attribution"); assert.equal(r[0].status, "Weak byline"); assert.match(r[0].detail, /generic byline/);

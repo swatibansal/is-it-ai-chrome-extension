@@ -73,7 +73,7 @@
   // Explicit, labelled disclosures only. No sentence-level verdicts, no scores.
   const LABELLED = /^[\[(]?\s*(?:ai|a\.i\.|generative ai|ai[- ]use|ai[- ]usage|ai[- ]assistance|ai[- ]content|ai[- ]transparency)\s*(?:disclosure|statement|notice|note)\s*[:\-–—]\s*\S/i;
   const DISCLOSURE_LABEL = /^[\[(]?\s*(?:disclosure|editors?'?s?'? note|transparency note|note from the editors?)\s*[:\-–—]\s*.*\b(?:ai|artificial intelligence|machine[- ]generated|automation technology|automated|large language model|llm|chatgpt|gemini|claude|copilot|midjourney|dall[- ]?e|stable diffusion|sora|veo|runway|firefly)\b/i;
-  const SELF_DESCRIBING = /\b(?:this (?:blog )?(?:article|post|story|text|piece|content|image|video|audio|transcript|summary)|portions? of this (?:article|post|story|content))\b[^.]{0,120}\b(?:(?:was|were|has been|have been|is|are)\s+(?:partly\s+|partially\s+|wholly\s+|entirely\s+)?(?:written|generated|created|produced|drafted|composed|translated|summari[sz]ed|edited|made|assisted)\s+(?:with|using|by)\b[^.]{0,60}\b(?:ai|artificial intelligence|automation technology|automated insights|automated (?:content|writing|news) (?:engine|system|platform)|a large language model|an? llm|chatgpt|gemini|claude|copilot|generative|natural language generation|sora|veo|midjourney|dall[- ]?e|stable diffusion|runway|kling|pika|firefly|suno|elevenlabs|heygen|synthesia)|ai[- ](?:generated|assisted|written|produced|created|translated))/i;
+  const SELF_DESCRIBING = /\b(?:this (?:blog )?(?:article|post|story|text|piece|content|image|video|audio|transcript|summary)|portions? of this (?:article|post|story|content))\b[^.]{0,120}\b(?:(?:was|were|has been|have been|is|are)\s+(?:(?:partly|partially|wholly|entirely|collaboratively|jointly|largely|mostly)\s+|co-?)?(?:written|generated|created|produced|drafted|composed|translated|summari[sz]ed|edited|made|assisted)\s+(?:with|using|by)\b[^.]{0,60}\b(?:ai|artificial intelligence|automation technology|automated insights|automated (?:content|writing|news) (?:engine|system|platform)|a large language model|an? llm|chatgpt|gemini|claude|copilot|generative|natural language generation|sora|veo|midjourney|dall[- ]?e|stable diffusion|runway|kling|pika|firefly|suno|elevenlabs|heygen|synthesia)|ai[- ](?:generated|assisted|written|produced|created|translated))/i;
   // "Our writers and editors used an in-house natural language generation platform to assist with portions of this article" (Bankrate).
   const TOOL_FIRST = /\b(?:used|using)\s+an?\s+(?:in-house\s+|proprietary\s+|internal\s+)?(?:natural language generation|nlg|ai|generative ai|automation|automated content)\s+(?:platform|engine|tool|model|system)\b[^.]{0,40}\b(?:to (?:assist with|help (?:write|draft)|write|draft|generate|produce)|for)\s+(?:portions of\s+)?this (?:blog )?(?:article|post|story)\b/i;
 
@@ -230,7 +230,8 @@
       sheet: /(?:AI[- ]modified|AI[- ]generated|generated (?:with|by) AI|created with AI)/i,
       where: "in the Pin's corner as “AI modified”" },
     { id: "linkedin", name: "LinkedIn", host: /(^|\.)linkedin\.com$/i,
-      post: /^\/(?:posts|feed\/update|pulse)\//, handleFromPath: null, noun: path => (/^\/pulse\//.test(path) ? "article" : "post"),
+      // Pulse pages are long-form articles with a byline and Article JSON-LD: the article reader handles them.
+      articles: /^\/pulse\//, post: /^\/(?:posts|feed\/update)\//, handleFromPath: null, noun: () => "post",
       chip: /^(?:Cr|Content Credentials|AI-generated)$/i,
       sheet: /(?:Content Credentials|generated (?:with|by) AI|AI[- ]generated|created with AI)/i,
       where: "as a “Cr” icon on the image or video when it carries Content Credentials" },
@@ -251,6 +252,7 @@
     const u = new URL(href);
     const platform = PLATFORMS.find(pf => pf.host.test(u.hostname));
     if (!platform) return null;
+    if (platform.articles && platform.articles.test(u.pathname)) return null; // read as an article instead
     const m = platform.post.exec(u.pathname);
     const handle = m && platform.handleFromPath ? m[platform.handleFromPath] : null;
     return { id: platform.id, name: platform.name, isPost: !!m, noun: platform.noun(u.pathname), handle,

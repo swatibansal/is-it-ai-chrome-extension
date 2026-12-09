@@ -116,6 +116,7 @@ test("detectPlatform recognises social and video hosts and extracts handles", ()
   assert.equal(lib.detectPlatform("https://vimeo.com/123456").id, "vimeo");
   assert.equal(lib.detectPlatform("https://www.pinterest.com/pin/1234/").noun, "Pin");
   assert.equal(lib.detectPlatform("https://www.linkedin.com/posts/someone_activity-1-abc").id, "linkedin");
+  assert.equal(lib.detectPlatform("https://www.linkedin.com/pulse/linkedins-new-features-top-voices-collaborative-lysgaard-vind-lrujf"), null, "Pulse articles use the article reader");
   assert.equal(lib.detectPlatform("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), null, "YouTube has its own reader");
   assert.equal(lib.detectPlatform("https://example.com/instagram.com/reel/x"), null);
   assert.equal(lib.detectPlatform("not a url"), null);
@@ -215,6 +216,9 @@ test("findDisclosure: wording seen on live pages in December 2026", () => {
   assert.equal(lib.findDisclosure(bankrate), bankrate, "Bankrate NLG variant");
   const early = "[Editor's note: We attempted to make the artwork for this story on Midjourney, the header image shows a sampling of our hilariously bad results.]";
   assert.equal(lib.findDisclosure(early), early, "bracketed editor's note");
+  const buzzfeed = "This article was collaboratively written by Jonah Peretti + Buzzy, our creative AI assistant.";
+  assert.equal(lib.findDisclosure(buzzfeed), buzzfeed, "BuzzFeed travel guides, March 2023");
+  assert.equal(lib.findDisclosure("This post was co-written with ChatGPT and edited by hand."), "This post was co-written with ChatGPT and edited by hand.");
   assert.equal(lib.findDisclosure("We discuss how Automated Insights writes earnings stories for the AP."), null, "mentions are still not disclosures");
   assert.equal(lib.findDisclosure("Our team used an AI tool to analyse the survey data for this report's charts."), null, "tool use that is not about writing this article");
 });
