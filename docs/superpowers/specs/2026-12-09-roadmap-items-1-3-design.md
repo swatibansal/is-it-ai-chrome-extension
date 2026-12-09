@@ -99,10 +99,10 @@ Anchors are plain data; no element references cross the executeScript boundary.
 
 ### 2.2 Show on page
 
-Cards with an anchor get a "Show on page" action. It runs `chrome.scripting.executeScript` with
-`files: ["highlight.js"]` and `args: [anchor]` (the file reads `self.__isitaiAnchor`, set by a preceding
-`func` call, or the action uses `func` with the highlight function inlined; the plan decides). The
-highlight:
+Cards with an anchor get a "Show on page" action. `extension/highlight.js` is loaded by `popup.html` and
+defines a self-contained function `self.IsItAI.highlightOnPage(anchor)` that uses only DOM APIs. The
+action injects it with `chrome.scripting.executeScript({ target, func: highlightOnPage, args: [anchor] })`,
+the same pattern `scanImagesInPage` already uses. The highlight:
 
 - finds the first visible element whose trimmed text equals or contains the anchor text (text anchors),
   or the `img` whose `currentSrc`/`src` equals the URL (image anchors);
@@ -168,9 +168,9 @@ Owner files: new `extension/passage.js` (popup side), new `extension/passage-ins
      covers text, see 3.2). Quotes the passage. Detail: "No evidence specific to this passage. A page-level
      byline or disclosure applies to the article, not to any one sentence." Scope: the selected passage.
    - **Attribution card** from the existing article result (unchanged logic).
-   - **Publication card.** Kind Attribution, label Byline found is wrong here, so it uses a neutral
-     `statusText` "Dates found" / "Dates not found". Title "Published <date>, updated <date>". Source: the
-     metadata channel used. Scope: this article.
+   - **Publication card.** Kind Attribution with `statusText` "Dates found" or "Dates not found". Title
+     "Published <date>, updated <date>" (updated part omitted when absent). Source: the metadata channel
+     used (JSON-LD, article meta, or time element). Scope: this article.
    - **Disclosure cards** for the body disclosure and each note, scope from 3.2, source the page URL plus
      where it was found ("editor's note at the end of the article").
    - **AI badge card** when present (existing).
