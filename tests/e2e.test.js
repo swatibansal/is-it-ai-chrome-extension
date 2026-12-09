@@ -380,3 +380,64 @@ test("tabs are keyboard accessible and remembered", async () => {
   await shoot(popup, "popup-initial-dark");
   await popup.close();
 });
+
+// ---- Passage workflow (right-click "Check this passage with IsItAI") ---------------------------
+const sourceLabel = (popup, nth) => popup.textContent(`#results-page .card:nth-child(${nth}) [data-field='source']`);
+
+test("passage check: footer disclosure covers illustrations only, passage stays unknown, dates shown", async () => {
+  await target.goto(`${origin}/blog-footnote-disclosure.html`);
+  const popup = await openPopupFor(context, extId, target);
+  await popup.click("#tab-page");
+  await seedPending(popup, { kind: "passage", selectionText: "Nobody had expected the levee to hold", pageUrl: target.url() });
+  await popup.reload(); await settle(popup);
+  await shoot(popup, "passage-footnote-scope");
+  const r = await cards(popup, "#results-page");
+  assert.equal(await popup.textContent("#results-page .card:first-child [data-field='title']"), "Selected passage");
+  assert.equal(r[0].kind, "Unknown"); assert.equal(r[0].status, "Nothing found");
+  assert.match(r[0].detail, /Nobody had expected the levee to hold/); assert.match(r[0].detail, /covers images in this article only, not the text/i);
+  assert.equal(r[0].scope, "The selected passage");
+  assert.equal(r[1].kind, "Attribution"); assert.match(r[1].title, /Sam Scribe/);
+  assert.equal(r[2].status, "Dates found"); assert.equal(r[2].title, "Published 2025-03-04, updated 2025-03-09");
+  assert.match(await sourceLabel(popup, 3), /JSON-LD/); assert.equal(r[2].source, `${origin}/blog-footnote-disclosure.html`);
+  const note = r.find(c => c.title.startsWith("Explicit AI-use disclosure in an editor's note"));
+  assert.ok(note, JSON.stringify(r)); assert.equal(note.status, "Disclosure found"); assert.equal(note.scope, "Images in this article only");
+  assert.match(note.detail, /Illustrations for this article were generated with Midjourney/);
+  const body = r.find(c => c.title.startsWith("No explicit AI-use disclosure in the article text"));
+  assert.ok(body, "the body check still reports nothing found in the text");
+  assert.match(body.detail, /not evidence of human-only authorship/);
+  assert.equal(await popup.textContent("#check-page"), "Check again");
+  await popup.close();
+});
+
+test("passage check: whole-text disclosure covers the passage; dates from meta tags", async () => {
+  await target.goto(`${origin}/blog-passage-dates.html`);
+  const popup = await openPopupFor(context, extId, target);
+  await popup.click("#tab-page");
+  await seedPending(popup, { kind: "passage", selectionText: "Energy shares led the decline", pageUrl: target.url() });
+  await popup.reload(); await settle(popup);
+  await shoot(popup, "passage-covered");
+  const r = await cards(popup, "#results-page");
+  assert.equal(r[0].kind, "Platform disclosure"); assert.equal(r[0].status, "Disclosure found");
+  assert.equal(r[0].title, "The article's disclosure covers this passage");
+  assert.match(r[0].detail, /Energy shares led the decline/); assert.match(r[0].detail, /drafted with AI/);
+  assert.equal(r[0].scope, "The selected passage, as part of this article's text");
+  assert.match(r[1].title, /Dana Drafts/);
+  assert.equal(r[2].title, "Published 2024-11-02, updated 2024-11-05"); assert.match(await sourceLabel(popup, 3), /article meta tags/);
+  const body = r.find(c => c.title === "Explicit AI-use disclosure in the article text");
+  assert.ok(body, JSON.stringify(r)); assert.equal(body.scope, "This article's text");
+  assert.equal(r.filter(c => c.detail.includes("drafted with AI")).length, 2, "the in-text disclosure block is not repeated as a note");
+  await popup.close();
+});
+
+test("passage check on a page with no dates reports Dates not found", async () => {
+  await target.goto(`${origin}/blog-with-author.html`);
+  const popup = await openPopupFor(context, extId, target);
+  await popup.click("#tab-page");
+  await seedPending(popup, { kind: "passage", selectionText: "anything", pageUrl: target.url() });
+  await popup.reload(); await settle(popup);
+  const r = await cards(popup, "#results-page");
+  const dates = r.find(c => c.status === "Dates not found");
+  assert.ok(dates, JSON.stringify(r)); assert.equal(dates.title, "No publication date found");
+  assert.equal(dates.kind, "Attribution");
+  await popup.close();
+});
