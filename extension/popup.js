@@ -289,7 +289,15 @@
   }
 
   // ---- Show on page ------------------------------------------------------------------
-  async function showOnPage() {}
+  // Injects highlight.js's self-contained function into the active tab with the card's anchor.
+  async function showOnPage(anchor, button) {
+    const label = button.textContent;
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: self.IsItAI.highlightOnPage, args: [anchor] });
+      if (!result?.found) { button.textContent = "Not visible on page"; setTimeout(() => { button.textContent = label; }, 3000); }
+    } catch { button.textContent = "Could not reach the page"; setTimeout(() => { button.textContent = label; }, 3000); }
+  }
 
   // ---- Social and video platforms -----------------------------------------------
   // Runs in the page: collects every text node and attribute that looks like a platform label,

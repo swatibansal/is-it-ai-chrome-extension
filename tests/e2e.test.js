@@ -117,6 +117,22 @@ test("cards carry Show on page for findings that exist on the page", async () =>
   assert.ok(!missing.actions.includes("Show on page"), "nothing to show for an absence");
 });
 
+test("Show on page scrolls to the finding and outlines it briefly; unknown anchors report not visible", async () => {
+  await target.goto(`${origin}/blog-with-images.html`);
+  const popup = await openPopupFor(context, extId, target);
+  await popup.click("#check-page"); await settle(popup);
+  await popup.locator("#results-page .card", { hasText: "Pat Photographer" }).getByRole("button", { name: "Show on page" }).click();
+  await target.locator("#isitai-highlight").waitFor({ state: "visible" });
+  await target.locator("#isitai-highlight").waitFor({ state: "detached", timeout: 7000 });
+  const miss = await popup.evaluate(async () => {
+    const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: self.IsItAI.highlightOnPage, args: [{ type: "text", text: "this text is not on the page" }] });
+    return result;
+  });
+  assert.deepEqual(miss, { found: false });
+  await popup.close();
+});
+
 test("blog with a generic staff byline and almost no readable text", async () => {
   const r = await checkPage(`${origin}/blog-staff-byline.html`, "page-blog-staff");
   assert.equal(r[0].kind, "Attribution"); assert.equal(r[0].status, "Weak byline"); assert.match(r[0].detail, /generic byline/);
