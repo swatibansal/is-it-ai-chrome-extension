@@ -120,3 +120,35 @@ test("detectPlatform recognises social and video hosts and extracts handles", ()
   assert.equal(lib.detectPlatform("https://example.com/instagram.com/reel/x"), null);
   assert.equal(lib.detectPlatform("not a url"), null);
 });
+
+test("STATUS_LABEL carries the evidence-describing badge texts", () => {
+  assert.equal(lib.STATUS_LABEL.CREDENTIALS_PRESENT, "Credentials present, unverified");
+  assert.equal(lib.STATUS_LABEL.NOTHING_FOUND, "Nothing found");
+  assert.equal(lib.STATUS_LABEL.COULD_NOT_CHECK, "Could not check");
+});
+
+test("pendingRequestFromMenuClick maps a selection click to a passage request", () => {
+  const r = lib.pendingRequestFromMenuClick({ menuItemId: "isitai-passage", selectionText: "  Hello\n  world ", pageUrl: "https://a.test/post", frameId: 0 }, { id: 7, url: "https://a.test/post" }, 1000);
+  assert.deepEqual(r, { kind: "passage", tabId: 7, frameId: 0, pageUrl: "https://a.test/post", selectionText: "Hello world", createdAt: 1000 });
+  assert.equal(lib.pendingRequestFromMenuClick({ menuItemId: "isitai-passage", selectionText: "   " }, { id: 7 }, 1000), null, "empty selection is dropped");
+  const long = lib.pendingRequestFromMenuClick({ menuItemId: "isitai-passage", selectionText: "x".repeat(5000) }, { id: 7 }, 1000);
+  assert.equal(long.selectionText.length, 2000, "selection is clipped");
+});
+
+test("pendingRequestFromMenuClick maps an image click and rejects non-http images", () => {
+  const ok = lib.pendingRequestFromMenuClick({ menuItemId: "isitai-image", srcUrl: "https://cdn.test/a.jpg", pageUrl: "https://a.test/" }, { id: 3 }, 5);
+  assert.deepEqual(ok, { kind: "image", tabId: 3, frameId: 0, pageUrl: "https://a.test/", srcUrl: "https://cdn.test/a.jpg", createdAt: 5 });
+  const bad = lib.pendingRequestFromMenuClick({ menuItemId: "isitai-image", srcUrl: "data:image/png;base64,AAAA" }, { id: 3 }, 5);
+  assert.equal(bad.kind, "image"); assert.equal(bad.srcUrl, null); assert.equal(bad.error, "not-http");
+  assert.equal(lib.pendingRequestFromMenuClick({ menuItemId: "other" }, { id: 3 }, 5), null);
+  assert.equal(lib.pendingRequestFromMenuClick({ menuItemId: "isitai-image", srcUrl: "https://x.test/a.jpg" }, null, 5), null, "no tab, no request");
+});
+
+test("isPendingActionable requires the same tab and a fresh timestamp", () => {
+  const req = { kind: "passage", tabId: 7, createdAt: 10_000 };
+  assert.equal(lib.isPendingActionable(req, 7, 20_000), true);
+  assert.equal(lib.isPendingActionable(req, 8, 20_000), false, "other tab");
+  assert.equal(lib.isPendingActionable(req, 7, 10_000 + 60_000), false, "60 s is too old");
+  assert.equal(lib.isPendingActionable(req, 7, 9_000), false, "clock went backwards");
+  assert.equal(lib.isPendingActionable(null, 7, 20_000), false);
+});

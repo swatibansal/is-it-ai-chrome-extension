@@ -24,6 +24,50 @@
     UNAVAILABLE: "unavailable",
   });
 
+  /** Human badge text per card. These describe the evidence found, never a judgement about the content. */
+  const STATUS_LABEL = Object.freeze({
+    BYLINE_FOUND: "Byline found",
+    DISCLOSURE_FOUND: "Disclosure found",
+    LABEL_FOUND: "Label found",
+    CREDENTIALS_PRESENT: "Credentials present, unverified",
+    SIGNATURE_VALID: "Signature valid",
+    SIGNER_TRUSTED: "Signer trusted",
+    INVALID: "Invalid",
+    NOTHING_FOUND: "Nothing found",
+    COULD_NOT_CHECK: "Could not check",
+  });
+
+  const MENU_PASSAGE = "isitai-passage", MENU_IMAGE = "isitai-image";
+  const MAX_SELECTION = 2000;
+  const PENDING_MAX_AGE_MS = 60_000;
+
+  /**
+   * Turns a chrome.contextMenus click into a plain request the popup can act on.
+   * Returns null when nothing should happen. An image request with `error: "not-http"` means the
+   * background should warn (badge "!") instead of storing the request.
+   */
+  function pendingRequestFromMenuClick(info, tab, now) {
+    if (!info || !tab || typeof tab.id !== "number") return null;
+    const base = { tabId: tab.id, frameId: info.frameId || 0, pageUrl: safeHttpUrl(info.pageUrl || tab.url) };
+    if (info.menuItemId === MENU_PASSAGE) {
+      const text = String(info.selectionText || "").replace(/\s+/g, " ").trim();
+      if (!text) return null;
+      return { kind: "passage", ...base, selectionText: text.slice(0, MAX_SELECTION), createdAt: now };
+    }
+    if (info.menuItemId === MENU_IMAGE) {
+      const srcUrl = safeHttpUrl(info.srcUrl);
+      return srcUrl ? { kind: "image", ...base, srcUrl, createdAt: now } : { kind: "image", ...base, srcUrl: null, error: "not-http", createdAt: now };
+    }
+    return null;
+  }
+
+  /** A stored request only applies to the tab it was made on and only for a minute. */
+  function isPendingActionable(req, tabId, now) {
+    if (!req || req.tabId !== tabId || typeof req.createdAt !== "number") return false;
+    const age = now - req.createdAt;
+    return age >= 0 && age < PENDING_MAX_AGE_MS;
+  }
+
   const MAX_LINE = 300;
 
   // Explicit, labelled disclosures only. No sentence-level verdicts, no scores.
@@ -369,7 +413,7 @@
   }
 
   return {
-    KIND, STATUS, MAX_LINE,
+    KIND, STATUS, STATUS_LABEL, MAX_LINE, MENU_PASSAGE, MENU_IMAGE, pendingRequestFromMenuClick, isPendingActionable,
     findDisclosure, safeHttpUrl, parseYouTubeUrl, isSingleUrl, isRestrictedUrl, youTubeEntryType, parseYouTubeWatchHtml,
     detectC2PA, sniffFormat, describeSourceType, detectPlatform, platformById, PLATFORMS, evidence, explainPageError,
   };
