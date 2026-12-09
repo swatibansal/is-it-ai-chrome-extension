@@ -326,6 +326,42 @@ test("auto-run skips restricted tabs and leaves the manual button", async () => 
   await popup.close();
 });
 
+// Right-click entries cannot be clicked by Playwright; the background stores a pendingRequest in
+// chrome.storage.session, so tests seed that key and reload the popup exactly as a real click would.
+async function seedPending(popup, request) {
+  await popup.evaluate(async req => {
+    const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
+    await chrome.storage.session.set({ pendingRequest: { tabId: t.id, frameId: 0, createdAt: Date.now(), ...req } });
+  }, request);
+}
+
+test("pending request with no handler falls through to the normal page check and is cleared", async () => {
+  await target.goto(`${origin}/blog-with-author.html`);
+  const popup = await openPopupFor(context, extId, target);
+  await popup.click("#tab-page");
+  await seedPending(popup, { kind: "nonexistent" });
+  await popup.reload();
+  await settle(popup);
+  const r = await cards(popup, "#results-page");
+  assert.match(r[0].title, /Jane Writer/, "auto-run still happened");
+  const left = await popup.evaluate(() => chrome.storage.session.get("pendingRequest"));
+  assert.deepEqual(left, {}, "the request was consumed");
+  await popup.close();
+});
+
+test("stale pending request is ignored", async () => {
+  await target.goto(`${origin}/blog-with-author.html`);
+  const popup = await openPopupFor(context, extId, target);
+  await popup.click("#tab-page");
+  await seedPending(popup, { kind: "passage", selectionText: "x", createdAt: Date.now() - 120_000 });
+  await popup.reload();
+  await settle(popup);
+  const r = await cards(popup, "#results-page");
+  assert.match(r[0].title, /Jane Writer/);
+  assert.deepEqual(await popup.evaluate(() => chrome.storage.session.get("pendingRequest")), {});
+  await popup.close();
+});
+
 test("tabs are keyboard accessible and remembered", async () => {
   const popup = await openPopupFor(context, extId, target);
   await popup.focus("#tab-page");

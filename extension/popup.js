@@ -2,7 +2,7 @@
 // All extracted text is rendered as text; links are shown only when they are http(s).
 (() => {
   "use strict";
-  const { KIND, STATUS, safeHttpUrl, isRestrictedUrl, parseYouTubeUrl, isSingleUrl, parseYouTubeWatchHtml, detectC2PA, describeSourceType, platformById, evidence, explainPageError } = self.ContentEvidence;
+  const { KIND, STATUS, safeHttpUrl, isRestrictedUrl, parseYouTubeUrl, isSingleUrl, parseYouTubeWatchHtml, detectC2PA, describeSourceType, platformById, evidence, explainPageError, isPendingActionable } = self.ContentEvidence;
 
   const VERIFY_URL = "https://verify.contentauthenticity.org/";
   const MAX_IMAGE_BYTES = 64 * 1024 * 1024;
@@ -278,6 +278,7 @@
     try {
       await chrome.action.setBadgeBackgroundColor({ tabId, color });
       await chrome.action.setBadgeText({ tabId, text });
+      await chrome.action.setTitle({ tabId, title: "IsItAI: check this page" });
     } catch { /* badge is cosmetic */ }
   }
 
@@ -595,6 +596,47 @@
   $("#help-footer").addEventListener("click", () => showHelp(true));
   $("#help-dismiss").addEventListener("click", () => { showHelp(false); $("#check-page").focus(); });
 
+  // ---- Right-click hand-off ---------------------------------------------------------
+  // background.js stores one pendingRequest per click. Consume it on open; run its handler if the
+  // request is for this tab and fresh, otherwise behave as a normal popup open.
+  const ui = {
+    renderCards: cards => renderCards($("#results-page"), cards),
+    cardsForArticle, openTab, VERIFY_URL, evidence, KIND, STATUS,
+  };
+  async function takePendingRequest() {
+    try {
+      const { pendingRequest } = await chrome.storage.session.get("pendingRequest");
+      if (!pendingRequest) return null;
+      await chrome.storage.session.remove("pendingRequest");
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab || !isPendingActionable(pendingRequest, tab.id, Date.now())) return null;
+      const handler = self.IsItAI?.handlers?.[pendingRequest.kind];
+      return handler ? { request: pendingRequest, tab, handler } : null;
+    } catch { return null; }
+  }
+  async function runPending({ request, tab, handler }) {
+    selectTab("page");
+    autoRan = true;
+    const button = $("#check-page"), list = $("#results-page");
+    $("#summary-page").hidden = true;
+    setBusy(button, list, true);
+    renderCards(list, [evidence({ kind: KIND.UNKNOWN, status: "loading", title: "Reading the current tab…" })]);
+    try {
+      const cards = await handler(request, tab, ui);
+      if (Array.isArray(cards)) { renderCards(list, cards); showSummary(cards); setBadge(tab.id, cards); }
+    } catch (err) {
+      renderCards(list, [evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: "This page could not be checked",
+        detail: explainPageError(err?.message, tab?.url) })]);
+    } finally {
+      setBusy(button, list, false);
+      button.textContent = "Check again";
+    }
+  }
+  async function startup() {
+    const pending = await takePendingRequest();
+    if (pending) await runPending(pending); else autoRunIfPossible();
+  }
+
   // ---- Wiring --------------------------------------------------------------------
   $("#check-page").addEventListener("click", checkPage);
   $("#copy-page").addEventListener("click", copySummary);
@@ -611,6 +653,6 @@
   selectTab(tabs.some(t => t.dataset.panel === initial) ? initial : "page");
   if (!seenHowTo) showHelp(true);
   describeTarget();
-  autoRunIfPossible();
+  startup();
   for (const tab of tabs) tab.addEventListener("click", () => { if (tab.dataset.panel === "page") autoRunIfPossible(); });
 })();
