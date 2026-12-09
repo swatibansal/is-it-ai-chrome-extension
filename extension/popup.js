@@ -2,7 +2,7 @@
 // All extracted text is rendered as text; links are shown only when they are http(s).
 (() => {
   "use strict";
-  const { KIND, STATUS, safeHttpUrl, isRestrictedUrl, parseYouTubeUrl, isSingleUrl, parseYouTubeWatchHtml, detectC2PA, describeSourceType, platformById, evidence, explainPageError, isPendingActionable } = self.ContentEvidence;
+  const { KIND, STATUS, STATUS_LABEL, safeHttpUrl, isRestrictedUrl, parseYouTubeUrl, isSingleUrl, parseYouTubeWatchHtml, detectC2PA, describeSourceType, platformById, evidence, explainPageError, isPendingActionable } = self.ContentEvidence;
 
   const VERIFY_URL = "https://verify.contentauthenticity.org/";
   const MAX_IMAGE_BYTES = 64 * 1024 * 1024;
@@ -12,9 +12,11 @@
     [KIND.SIGNED]: "signed", [KIND.PLATFORM]: "platform", [KIND.DETECTOR]: "detector",
     [KIND.UNKNOWN]: "unknown", [KIND.ATTRIBUTION]: "attribution",
   };
+  // Fallback badge per machine state. Page-check cards set statusText explicitly from STATUS_LABEL;
+  // the MISSING fallback stays "Not found" until the Image tab (workstream 3) adopts the vocabulary.
   const STATUS_TEXT = {
     [STATUS.FOUND]: "Found", [STATUS.MISSING]: "Not found",
-    [STATUS.INVALID]: "Invalid", [STATUS.UNAVAILABLE]: "Could not check", loading: "Checking…",
+    [STATUS.INVALID]: STATUS_LABEL.INVALID, [STATUS.UNAVAILABLE]: STATUS_LABEL.COULD_NOT_CHECK, loading: "Checking…",
   };
 
   // ---- Rendering -----------------------------------------------------------------
@@ -82,15 +84,15 @@
   const notProof = "Absence of a disclosure is not evidence of human-only authorship.";
 
   function authorshipUnknownCard(detail) {
-    return evidence({ kind: KIND.ATTRIBUTION, status: STATUS.MISSING, title: "Authorship unknown",
+    return evidence({ kind: KIND.ATTRIBUTION, status: STATUS.MISSING, statusText: STATUS_LABEL.NOTHING_FOUND, title: "Authorship unknown",
       detail: detail || "No source evidence was available for who published this." });
   }
   function disclosureCard({ line, sourceUrl, sourceLabel, scope, where, checkedNote }) {
     if (line) {
-      return { ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, title: `Explicit AI-use disclosure in ${where}`,
+      return { ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, statusText: STATUS_LABEL.DISCLOSURE_FOUND, title: `Explicit AI-use disclosure in ${where}`,
         sourceUrl, sourceLabel, scope }), quote: line };
     }
-    return evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, title: `No explicit AI-use disclosure in ${where}`,
+    return evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, statusText: STATUS_LABEL.NOTHING_FOUND, title: `No explicit AI-use disclosure in ${where}`,
       detail: `${checkedNote || ""} ${notProof}`.trim(), sourceUrl, sourceLabel, scope });
   }
 
@@ -115,13 +117,13 @@
     const cards = [];
     const pageUrl = safeHttpUrl(r.canonicalUrl) || safeHttpUrl(r.pageUrl);
     if (r.author?.name) {
-      const card = evidence({ kind: KIND.ATTRIBUTION, status: STATUS.FOUND, title: `Published byline: ${r.author.name}`,
+      const card = evidence({ kind: KIND.ATTRIBUTION, status: STATUS.FOUND, statusText: STATUS_LABEL.BYLINE_FOUND, title: `Published byline: ${r.author.name}`,
         detail: `From the ${r.author.via}. A byline is an attribution by the publisher, not proof of how the text was produced.`,
         sourceUrl: safeHttpUrl(r.author.url) || pageUrl,
         sourceLabel: safeHttpUrl(r.author.url) ? "Author profile" : "This page",
         scope: `This ${r.scopeName}` });
       if (r.author.weak) {
-        card.statusText = "Weak";
+        card.statusText = "Weak byline";
         card.detail = `From the ${r.author.via}. This is ${r.author.weak}, so it does not identify who wrote the text.`;
       }
       card.actions = [{ label: "Why a byline isn't proof", onClick: () => showHelp(true, "#labels-help") }];
@@ -130,7 +132,7 @@
       cards.push(authorshipUnknownCard(`No byline, author link, or article metadata was found in the ${r.scopeName}.`));
     }
     if (r.aiBadge) {
-      cards.push({ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, title: "Publisher AI badge next to the byline",
+      cards.push({ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, statusText: STATUS_LABEL.DISCLOSURE_FOUND, title: "Publisher AI badge next to the byline",
         detail: `A ${r.aiBadge.via}. The publisher marks this piece as involving AI but the badge does not say how much.`,
         sourceUrl: pageUrl, sourceLabel: "This page", scope: `This ${r.scopeName}, as marked by the publisher` }), quote: r.aiBadge.text });
     }
@@ -173,7 +175,7 @@
   function cardsForImages(results, scopeName) {
     const present = results.filter(r => r.present);
     const unreadable = results.filter(r => r.error);
-    const cards = present.map(r => ({ ...evidence({ kind: KIND.SIGNED, status: STATUS.UNAVAILABLE, statusText: "Present, unverified",
+    const cards = present.map(r => ({ ...evidence({ kind: KIND.SIGNED, status: STATUS.UNAVAILABLE, statusText: STATUS_LABEL.CREDENTIALS_PRESENT,
       title: "Content Credentials embedded in an article image",
       detail: `A C2PA manifest store was found (${r.how}). Validate the signature with Content Credentials Verify before relying on its claims.`,
       sourceUrl: r.url, sourceLabel: "Image file", scope: `This image only, not the ${scopeName} text` }),
@@ -181,6 +183,7 @@
     if (!present.length) {
       const checked = results.length - unreadable.length;
       cards.push(evidence({ kind: KIND.UNKNOWN, status: checked ? STATUS.MISSING : STATUS.UNAVAILABLE,
+        statusText: checked ? STATUS_LABEL.NOTHING_FOUND : STATUS_LABEL.COULD_NOT_CHECK,
         title: checked ? `No Content Credentials in ${checked} ${checked === 1 ? "image" : "images"} checked` : "Article images could not be checked",
         detail: (unreadable.length ? `${unreadable.length} ${unreadable.length === 1 ? "image was" : "images were"} unreadable (${[...new Set(unreadable.map(u => u.error))].join("; ")}). ` : "")
           + "Platforms often strip credentials on upload, so this says nothing about how the images were made.",
@@ -197,7 +200,7 @@
     if (r.entries?.length) {
       return r.entries.map(e => {
         const isAI = e.type === "ai", isDub = e.type === "dubbed";
-        return { ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, title: `YouTube label: ${e.label}`,
+        return { ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, statusText: STATUS_LABEL.LABEL_FOUND, title: `YouTube label: ${e.label}`,
           detail: isAI
             ? `Shown by YouTube under “How this was made” because the uploader disclosed altered or synthetic content. It does not say which tool was used or how much of the ${noun} is generated.`
             : isDub
@@ -211,7 +214,7 @@
       });
     }
     if (r.legacyMarker) {
-      return [{ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, title: "YouTube disclosure label is visible",
+      return [{ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, statusText: STATUS_LABEL.LABEL_FOUND, title: "YouTube disclosure label is visible",
         detail: "Shown by YouTube in the video details.", sourceUrl: url, sourceLabel: `${noun[0].toUpperCase() + noun.slice(1)} on YouTube`,
         scope: `The whole ${noun}. YouTube does not mark a segment, so the label applies to all of it.` }), quote: r.legacyMarker }];
     }
@@ -222,7 +225,7 @@
           : "Wait for the title and description to appear, then check again.",
         sourceUrl: url, sourceLabel: `${noun[0].toUpperCase() + noun.slice(1)} on YouTube` })];
     }
-    return [evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, title: `No “How this was made” label on this ${noun}`,
+    return [evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, statusText: STATUS_LABEL.NOTHING_FOUND, title: `No “How this was made” label on this ${noun}`,
       detail: `YouTube adds that section to the description when the uploader discloses altered or synthetic content. None is attached to this ${noun}, including in the collapsed part of the description. ${notProof}`,
       sourceUrl: url, sourceLabel: `${noun[0].toUpperCase() + noun.slice(1)} on YouTube` })];
   }
@@ -230,7 +233,7 @@
   // ---- Summary line, clipboard copy, toolbar badge ---------------------------
   let lastPageCards = [];
   function summarise(cards) {
-    const found = cards.filter(c => c.status === STATUS.FOUND || c.status === STATUS.INVALID || c.statusText === "Weak");
+    const found = cards.filter(c => c.status === STATUS.FOUND || c.status === STATUS.INVALID || c.statusText === "Weak byline");
     if (!found.length) {
       const partial = cards.find(c => c.status === STATUS.UNAVAILABLE);
       return partial ? "Could not check this page fully" : "No byline, disclosure or credentials found";
@@ -273,7 +276,7 @@
     let text = "·", color = "#6b7280";
     if (cards.some(c => c.status === STATUS.INVALID)) { text = "!"; color = "#b91c1c"; }
     else if (cards.some(c => c.kind === KIND.PLATFORM && c.status === STATUS.FOUND)) { text = "AI"; color = "#4f46e5"; }
-    else if (cards.some(c => c.kind === KIND.SIGNED && (c.status === STATUS.FOUND || c.statusText === "Present, unverified"))) { text = "SIG"; color = "#15803d"; }
+    else if (cards.some(c => c.kind === KIND.SIGNED && (c.status === STATUS.FOUND || c.statusText === STATUS_LABEL.CREDENTIALS_PRESENT))) { text = "SIG"; color = "#15803d"; }
     else if (cards.every(c => c.status === STATUS.UNAVAILABLE)) { text = ""; }
     try {
       await chrome.action.setBadgeBackgroundColor({ tabId, color });
@@ -328,7 +331,7 @@
     }
     if (r.account) {
       const name = r.account.displayName && r.account.displayName.toLowerCase() !== r.account.handle.toLowerCase() ? `${r.account.displayName} (@${r.account.handle})` : `@${r.account.handle}`;
-      cards.push(evidence({ kind: KIND.ATTRIBUTION, status: STATUS.FOUND, title: `${r.platformName} account: ${name}`,
+      cards.push(evidence({ kind: KIND.ATTRIBUTION, status: STATUS.FOUND, statusText: STATUS_LABEL.BYLINE_FOUND, title: `${r.platformName} account: ${name}`,
         detail: `From ${r.account.via}. The account that posted this is the attribution; it says nothing about how the ${r.noun} was made.`,
         sourceUrl: safeHttpUrl(r.account.profileUrl) || url, sourceLabel: safeHttpUrl(r.account.profileUrl) ? "Account profile" : `${r.noun} on ${r.platformName}`, scope: `This ${r.noun}` }));
     } else {
@@ -337,13 +340,13 @@
     if (r.labels?.length) {
       const chip = r.labels.find(l => l.via === "label shown on the post") || r.labels[0];
       const sheet = r.labels.find(l => l !== chip && l.via === "platform explanation text");
-      cards.push({ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, title: `${r.platformName} label: ${chip.quote}`,
+      cards.push({ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, statusText: STATUS_LABEL.LABEL_FOUND, title: `${r.platformName} label: ${chip.quote}`,
         detail: (sheet ? "" : `${r.platformName} applies this when the creator discloses AI use or when the file carried AI-generation metadata (C2PA/IPTC). Open the label to see which.`) + " Shown from the " + chip.via + ".",
         sourceUrl: url, sourceLabel: `${r.noun[0].toUpperCase() + r.noun.slice(1)} on ${r.platformName}`,
         scope: `This ${r.noun}${chip.scope === "page" ? " or another item visible on this page" : ""}` }),
         quote: sheet ? sheet.quote : "" });
     } else if (r.hasLabels) {
-      cards.push({ ...evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, title: `No ${r.platformName} AI label in the current view`,
+      cards.push({ ...evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, statusText: STATUS_LABEL.NOTHING_FOUND, title: `No ${r.platformName} AI label in the current view`,
         detail: `${r.platformName} shows its label ${r.where}. None was found in the rendered page. ${notProof} If the label is visible and this still says missing, use “Copy page diagnostic” and share it so the reader can be tuned.`,
         sourceUrl: url, sourceLabel: `${r.noun[0].toUpperCase() + r.noun.slice(1)} on ${r.platformName}` }), actions: [diag] });
     } else {
@@ -351,7 +354,7 @@
         detail: r.note || `${r.platformName} does not label AI-generated media.`, sourceUrl: url, sourceLabel: `${r.noun[0].toUpperCase() + r.noun.slice(1)} on ${r.platformName}` }));
     }
     if (r.captionDisclosure) {
-      cards.push({ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, title: "Creator's disclosure in the caption",
+      cards.push({ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, statusText: STATUS_LABEL.DISCLOSURE_FOUND, title: "Creator's disclosure in the caption",
         sourceUrl: url, sourceLabel: `${r.noun[0].toUpperCase() + r.noun.slice(1)} on ${r.platformName}`, scope: `This ${r.noun}, as stated by the creator` }), quote: r.captionDisclosure });
     }
     return cards;

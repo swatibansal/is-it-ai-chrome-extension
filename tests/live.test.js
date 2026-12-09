@@ -33,7 +33,7 @@ test("live: a known labelled YouTube Short still yields a Made with AI card", { 
   await popup.click("#check-page"); await settle(popup);
   const cards = await readCards(popup, "#results-page");
   assert.equal(cards[0]?.kind, "Platform disclosure", JSON.stringify(cards));
-  assert.equal(cards[0]?.status, "Found");
+  assert.equal(cards[0]?.status, "Label found");
   assert.match(cards[0]?.title, /^YouTube label: /);
   await popup.screenshot({ path: path.join(SHOTS, "page-youtube-short.png"), fullPage: true });
   await popup.close(); await target.close();
@@ -47,7 +47,7 @@ test("live: the Link tab reads the same label from YouTube's page data", { skip:
   await popup.click("#check-link"); await settle(popup);
   const cards = await readCards(popup, "#results-link");
   const label = cards.find(c => c.title.startsWith("YouTube label:"));
-  assert.ok(label, JSON.stringify(cards)); assert.equal(label.status, "Found");
+  assert.ok(label, JSON.stringify(cards)); assert.equal(label.status, "Label found");
   await popup.screenshot({ path: path.join(SHOTS, "link-youtube-short.png"), fullPage: true });
   await popup.close(); await target.close();
 });

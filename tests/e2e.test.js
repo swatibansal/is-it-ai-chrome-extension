@@ -73,10 +73,10 @@ test.after(async () => { await context?.close(); server?.close(); });
 test("blog with author evidence and a disclosure", async () => {
   const r = await checkPage(`${origin}/blog-with-author.html`, "page-blog-with-author");
   assert.equal(r.length, 2);
-  assert.equal(r[0].kind, "Attribution"); assert.equal(r[0].status, "Found");
+  assert.equal(r[0].kind, "Attribution"); assert.equal(r[0].status, "Byline found");
   assert.match(r[0].title, /Jane Writer/); assert.equal(r[0].source, "https://example.com/people/jane");
   assert.match(r[0].detail, /rel=author/);
-  assert.equal(r[1].kind, "Platform disclosure"); assert.equal(r[1].status, "Found");
+  assert.equal(r[1].kind, "Platform disclosure"); assert.equal(r[1].status, "Disclosure found");
   assert.match(r[1].detail, /Drafted with help from an AI assistant/);
   assert.equal(r[1].source, `${origin}/blog-with-author.html`);
   assert.match(r[1].scope, /whole article/i);
@@ -86,13 +86,13 @@ test("blog with JSON-LD author only and a self-describing disclosure", async () 
   const r = await checkPage(`${origin}/blog-jsonld-only.html`, "page-blog-jsonld");
   assert.match(r[0].title, /Sam Reporter/); assert.match(r[0].detail, /JSON-LD NewsArticle/);
   assert.equal(r[0].source, "https://example.org/staff/sam");
-  assert.equal(r[1].status, "Found"); assert.match(r[1].detail, /generated using AI/);
+  assert.equal(r[1].status, "Disclosure found"); assert.match(r[1].detail, /generated using AI/);
 });
 
 test("blog without author evidence or disclosure", async () => {
   const r = await checkPage(`${origin}/blog-no-author.html`, "page-blog-no-author");
-  assert.equal(r[0].kind, "Attribution"); assert.equal(r[0].status, "Not found"); assert.match(r[0].title, /Authorship unknown/);
-  assert.equal(r[1].kind, "Unknown"); assert.equal(r[1].status, "Not found");
+  assert.equal(r[0].kind, "Attribution"); assert.equal(r[0].status, "Nothing found"); assert.match(r[0].title, /Authorship unknown/);
+  assert.equal(r[1].kind, "Unknown"); assert.equal(r[1].status, "Nothing found");
   assert.match(r[1].detail, /not evidence of human-only authorship/);
 });
 
@@ -100,22 +100,22 @@ test("blog with article images: credentials found in one image, AI badge beside 
   const r = await checkPage(`${origin}/blog-with-images.html`, "page-blog-images");
   assert.equal(r[0].kind, "Attribution"); assert.match(r[0].title, /Pat Photographer/);
   assert.equal(r[1].kind, "Platform disclosure"); assert.match(r[1].title, /AI badge/); assert.match(r[1].detail, /produced with AI assistance/);
-  assert.equal(r[2].kind, "Unknown"); assert.equal(r[2].status, "Not found");
+  assert.equal(r[2].kind, "Unknown"); assert.equal(r[2].status, "Nothing found");
   const signed = r.find(c => c.title.includes("Content Credentials embedded in an article image"));
-  assert.ok(signed, "signed image card"); assert.equal(signed.status, "Present, unverified"); assert.equal(signed.source, `${origin}/img/signed.jpg`);
+  assert.ok(signed, "signed image card"); assert.equal(signed.status, "Credentials present, unverified"); assert.equal(signed.source, `${origin}/img/signed.jpg`);
   assert.equal(r.filter(c => c.kind === "Signed provenance").length, 1, "only the signed image gets a card; the tiny icon is skipped");
 });
 
 test("blog with a generic staff byline and almost no readable text", async () => {
   const r = await checkPage(`${origin}/blog-staff-byline.html`, "page-blog-staff");
-  assert.equal(r[0].kind, "Attribution"); assert.equal(r[0].status, "Weak"); assert.match(r[0].detail, /generic byline/);
+  assert.equal(r[0].kind, "Attribution"); assert.equal(r[0].status, "Weak byline"); assert.match(r[0].detail, /generic byline/);
   assert.equal(r[1].status, "Could not check"); assert.match(r[1].title, /characters of this page were readable/);
 });
 
 test("YouTube watch page with a Made with AI label in the collapsed description", async () => {
   const r = await checkPage("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "page-youtube-disclosure");
   assert.equal(r.length, 1);
-  assert.equal(r[0].kind, "Platform disclosure"); assert.equal(r[0].status, "Found");
+  assert.equal(r[0].kind, "Platform disclosure"); assert.equal(r[0].status, "Label found");
   assert.equal(r[0].title, "YouTube label: Made with AI");
   assert.match(r[0].detail, /Sounds or visuals were altered or fully generated/);
   assert.equal(r[0].source, "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
@@ -124,25 +124,25 @@ test("YouTube watch page with a Made with AI label in the collapsed description"
 
 test("YouTube Shorts page with the label in the hidden description panel", async () => {
   const r = await checkPage("https://www.youtube.com/shorts/abcdefghijk", "page-youtube-shorts");
-  assert.equal(r[0].title, "YouTube label: Made with AI"); assert.equal(r[0].status, "Found");
+  assert.equal(r[0].title, "YouTube label: Made with AI"); assert.equal(r[0].status, "Label found");
   assert.equal(r[0].source, "https://www.youtube.com/shorts/abcdefghijk"); assert.match(r[0].scope, /whole Short/i);
 });
 
 test("YouTube auto-dubbed entry is scoped to dubbed audio, not the video", async () => {
   const r = await checkPage("https://www.youtube.com/watch?v=dubbed00000", "page-youtube-dubbed");
   assert.equal(r.length, 1, "duplicate rendered sections collapse to one card");
-  assert.equal(r[0].title, "YouTube label: Auto-dubbed"); assert.equal(r[0].status, "Found");
+  assert.equal(r[0].title, "YouTube label: Auto-dubbed"); assert.equal(r[0].status, "Label found");
   assert.match(r[0].scope, /Audio tracks in some languages only/);
 });
 
 test("YouTube legacy visible marker still counts", async () => {
   const r = await checkPage("https://www.youtube.com/watch?v=legacy00000", "page-youtube-legacy");
-  assert.equal(r[0].status, "Found"); assert.match(r[0].detail, /Altered or synthetic content/);
+  assert.equal(r[0].status, "Label found"); assert.match(r[0].detail, /Altered or synthetic content/);
 });
 
 test("YouTube page with no label anywhere in the description", async () => {
   const r = await checkPage("https://www.youtube.com/watch?v=nodisc00000", "page-youtube-none");
-  assert.equal(r[0].kind, "Unknown"); assert.equal(r[0].status, "Not found");
+  assert.equal(r[0].kind, "Unknown"); assert.equal(r[0].status, "Nothing found");
   assert.match(r[0].title, /No “How this was made” label/); assert.match(r[0].detail, /including in the collapsed part/);
 });
 
@@ -150,14 +150,14 @@ test("Instagram reel with an AI info label: account from the post header, label 
   const r = await checkPage("https://www.instagram.com/reel/aiinfo12345/", "page-instagram-ai-info");
   assert.equal(r[0].kind, "Attribution"); assert.match(r[0].title, /Instagram account: @rajphotoeditingmuchmore/);
   assert.equal(r[0].source, "https://www.instagram.com/rajphotoeditingmuchmore/");
-  assert.equal(r[1].kind, "Platform disclosure"); assert.equal(r[1].status, "Found"); assert.equal(r[1].title, "Instagram label: AI info");
+  assert.equal(r[1].kind, "Platform disclosure"); assert.equal(r[1].status, "Label found"); assert.equal(r[1].title, "Instagram label: AI info");
   assert.match(r[1].detail, /labeled this content as made with AI/); assert.match(r[1].scope, /This reel/);
 });
 
 test("Instagram reel without a label says where the label would be and offers a diagnostic", async () => {
   const r = await checkPage("https://www.instagram.com/reel/plain123456/", "page-instagram-none");
   assert.match(r[0].title, /@palakarrora1995/);
-  assert.equal(r[1].status, "Not found"); assert.match(r[1].title, /No Instagram AI label/); assert.match(r[1].detail, /beside the username/);
+  assert.equal(r[1].status, "Nothing found"); assert.match(r[1].title, /No Instagram AI label/); assert.match(r[1].detail, /beside the username/);
   const popup = await openPopupFor(context, extId, target);
   await popup.click("#check-page"); await settle(popup);
   const actions = (await cards(popup, "#results-page"))[1].actions;
@@ -176,7 +176,7 @@ test("Instagram login wall is reported instead of a false negative", async () =>
 test("TikTok video with a creator label: handle from the URL, label read from the page", async () => {
   const r = await checkPage("https://www.tiktok.com/@fruitdrama/video/7300000000000000000", "page-tiktok-label");
   assert.match(r[0].title, /TikTok account: @fruitdrama/); assert.equal(r[0].source, "https://www.tiktok.com/@fruitdrama");
-  assert.equal(r[1].title, "TikTok label: Creator labeled as AI-generated"); assert.equal(r[1].status, "Found"); assert.match(r[1].scope, /This video/);
+  assert.equal(r[1].title, "TikTok label: Creator labeled as AI-generated"); assert.equal(r[1].status, "Label found"); assert.match(r[1].scope, /This video/);
 });
 
 test("X post: account from the URL, no label system, creator's caption disclosure still found", async () => {
@@ -193,7 +193,7 @@ test("restricted browser page is explained, not swallowed", async () => {
 
 test("YouTube label in another locale is recognised through the help link", async () => {
   const r = await checkPage("https://www.youtube.com/watch?v=spanish0000", "page-youtube-es");
-  assert.equal(r.length, 1); assert.equal(r[0].status, "Found");
+  assert.equal(r.length, 1); assert.equal(r[0].status, "Label found");
   assert.equal(r[0].title, "YouTube label: Hecho con IA"); assert.match(r[0].scope, /whole video/i);
 });
 
@@ -203,13 +203,13 @@ test("link tab: YouTube links are fetched and their labels read without opening 
   const check = async url => { await popup.fill("#link-input", url); await popup.click("#check-link"); await settle(popup); return cards(popup, "#results-link"); };
   let r = await check("https://youtu.be/linkai00000?si=x");
   assert.equal(r[0].kind, "Attribution"); assert.match(r[0].title, /^Video: AI fruit videos/);
-  assert.equal(r[1].title, "YouTube label: Made with AI"); assert.equal(r[1].status, "Found"); assert.match(r[1].scope, /whole video/i);
+  assert.equal(r[1].title, "YouTube label: Made with AI"); assert.equal(r[1].status, "Label found"); assert.match(r[1].scope, /whole video/i);
   assert.ok(r[1].actions.includes("Open video"), JSON.stringify(r[1].actions));
   await shoot(popup, "link-youtube-made-with-ai");
   r = await check("https://www.youtube.com/shorts/linkdub0000");
   assert.equal(r[1].title, "YouTube label: Auto-dubbed"); assert.match(r[1].scope, /Audio tracks/);
   r = await check("https://www.youtube.com/watch?v=linknone000");
-  assert.equal(r[1].kind, "Unknown"); assert.equal(r[1].status, "Not found"); assert.match(r[1].title, /No “How this was made” label/);
+  assert.equal(r[1].kind, "Unknown"); assert.equal(r[1].status, "Nothing found"); assert.match(r[1].title, /No “How this was made” label/);
   r = await check("https://www.youtube.com/watch?v=consent0000");
   assert.equal(r[0].status, "Could not check"); assert.match(r[0].title, /did not return the video page/); assert.deepEqual(r[0].actions, ["Open video in a new tab"]);
   r = await check("https://example.com/post");
