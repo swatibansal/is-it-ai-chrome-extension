@@ -1,6 +1,7 @@
 // Records docs/demo/isitai-demo.webm: a captioned walkthrough of every feature, driven through the
-// real popup in Chromium with the same fixtures and files the test suite uses, plus the live
-// YouTube Short that npm run test:live checks. Usage: npm run demo (needs network for the Short).
+// real popup in Chromium against live public pages (CNET, chron.com, InfoQ, YouTube, Daily Maverick,
+// the C2PA organisation's public test files) plus the c2pa-rs image fixtures. Needs network.
+// Usage: npm run demo. The log lists every scene's cards so the run can be checked without the video.
 //
 // One page is recorded: the popup, centred left, with a caption bar and a panel on the right that
 // shows a screenshot of the page being checked (refreshed per scene and after Show on page).
@@ -48,9 +49,6 @@ function findFfmpeg() {
     if (attempt === 1) throw new Error(`Could not get a ${SIZE.height}px content area (got ${inner}px)`);
   }
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  // Instagram needs a login, so the reel is served from the fixture the e2e suite uses.
-  await context.route(/^https:\/\/(www\.)?instagram\.com\/.*/, route =>
-    route.fulfill({ status: 200, contentType: "text/html", body: fs.readFileSync(path.join(ROOT, "tests", "fixtures", "instagram-reel-ai-info.html"), "utf8") }));
 
   // The checked page is a separate tab that stays the *active* tab, because the popup reads
   // chrome.tabs.query({ active: true }). Its video is discarded; it appears as screenshots instead.
@@ -91,8 +89,17 @@ function findFfmpeg() {
     await popup.locator(`${root} [aria-busy="true"], ${root} [data-status="loading"]`).first().waitFor({ state: "detached", timeout: 40000 }).catch(() => {});
     await popup.locator('[aria-busy="true"]').waitFor({ state: "detached", timeout: 40000 }).catch(() => {});
   };
-  const openPopupOn = async (url, text) => {
+  // YouTube renders the description late; a real user would click Check again, so the demo does too.
+  const retryUntilLoaded = async (tries = 3) => {
+    for (let i = 0; i < tries; i++) {
+      const pending = await popup.locator('#results-page .card [data-field="title"]', { hasText: "has not loaded" }).count();
+      if (!pending) return;
+      await sleep(3000); await popup.click("#check-page"); await settle();
+    }
+  };
+  const openPopupOn = async (url, text, waitFor) => {
     await target.goto(url, { waitUntil: "domcontentloaded" });
+    if (waitFor) await target.locator(waitFor).first().waitFor({ timeout: 25000 }).catch(() => {});
     await popup.goto(`chrome-extension://${extId}/popup.html`);
     await popup.evaluate(async targetUrl => {
       const me = await chrome.tabs.getCurrent();
@@ -110,6 +117,25 @@ function findFfmpeg() {
   }, req);
   const scroll = async sel => { await popup.locator(sel).first().scrollIntoViewIfNeeded(); await sleep(900); };
 
+  // Prints each scene's cards so a run can be checked from the log, not only from the video.
+  const logCards = async (scene, root = "#results-page") => {
+    const rows = await popup.evaluate(sel => [...document.querySelectorAll(`${sel} .card`)].map(c => `${c.querySelector('[data-field="kind"]').textContent} · ${c.querySelector('[data-field="status"]').textContent} · ${c.querySelector('[data-field="title"]').textContent}`), root);
+    console.log(`\n[${scene}]\n  ${rows.join("\n  ")}`);
+  };
+  // First same-origin or CORS-readable image on the checked page, for the right-click image scene.
+  const readableImage = async () => popup.evaluate(async () => {
+    const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["lib.js", "inspect.js"] });
+    const [{ result: ok }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: async urls => {
+      for (const u of urls) {
+        try { const r = await fetch(u, { credentials: "include", cache: "force-cache" }); if (r.ok) return u; } catch {}
+        try { const r = await fetch(u, { credentials: "omit", cache: "force-cache" }); if (r.ok) return u; } catch {}
+      }
+      return null;
+    }, args: [result.imageCandidates || []] });
+    return ok;
+  });
+
   try {
     // 1. First run: the How to use panel.
     await popup.goto(`chrome-extension://${extId}/popup.html`);
@@ -119,54 +145,67 @@ function findFfmpeg() {
     await scroll("#labels-help"); await sleep(2800);
     await popup.click("#help-dismiss"); await sleep(800);
 
-    // 2. This page: blog with a byline and a disclosure; Copy summary; Show on page.
-    await openPopupOn(`${origin}/blog-with-author.html`, "This page · a blog post: byline and AI-use disclosure, found by itself");
-    await settle(); await sleep(3200);
+    // 2. CNET: a real correction note about an AI engine; byline from JSON-LD; Copy summary; Show on page.
+    await openPopupOn("https://www.cnet.com/personal-finance/banking/what-is-compound-interest/", "This page · CNET: byline from the page's metadata, and the correction that names an AI engine");
+    await settle(); await sleep(3500); await logCards("CNET");
     await caption("Copy summary · every finding with its source, scope and what could not be checked");
     await popup.click("#copy-page"); await sleep(2000);
-    await caption("Show on page · outlines the byline where it sits on the page");
-    await popup.locator(".card", { hasText: "Published byline" }).getByRole("button", { name: "Show on page" }).click();
-    await sleep(700); await snap(); await sleep(1200); await snap(); await sleep(2200); // the outline lasts 4 s
+    await caption("Show on page · outlines the correction note where it sits in the article");
+    await popup.locator(".card", { hasText: "Explicit AI-use disclosure" }).getByRole("button", { name: "Show on page" }).click();
+    await sleep(700); await snap(); await sleep(1200); await snap(); await sleep(2200);
 
-    // 3. Blog with images: AI badge and a presence-only credentials card.
-    await openPopupOn(`${origin}/blog-with-images.html`, "This page · article images: 'Credentials present, unverified', never 'signed image'");
-    await settle(); await sleep(2500); await scroll(".card:last-child"); await sleep(2200);
+    // 3. AP earnings story on chron.com: no byline, but a disclosure that the story was machine-generated.
+    await openPopupOn("https://www.chron.com/business/article/ollie-s-bargain-outlet-fiscal-q3-earnings-22570207.php", "This page · an AP earnings story: no byline, and 'generated by Automated Insights' quoted from the page");
+    await settle(); await sleep(3800); await logCards("chron.com AP");
 
-    // 4. Live YouTube Short with a Made with AI label.
-    await openPopupOn(SHORT, "This page · a live YouTube Short: 'Made with AI', read from the hidden description");
-    await settle(); await snap(); await sleep(3800);
+    // 4. InfoQ: a long human-bylined article with nothing to report, said honestly.
+    await openPopupOn("https://www.infoq.com/articles/ai-ml-data-engineering-trends-2026/", "This page · InfoQ: a byline, 34,000 characters checked, and 'Nothing found' is all it claims");
+    await settle(); await sleep(3800); await logCards("InfoQ");
 
-    // 5. Instagram reel (fixture) with an AI info label.
-    await openPopupOn("https://www.instagram.com/reel/aiinfo/", "This page · an Instagram reel: the account and its 'AI info' label");
-    await settle(); await sleep(3200);
+    // 5. YouTube: a live Short with a Made with AI label, then Google's Veo 3 video that only carries Auto-dubbed.
+    await openPopupOn(SHORT, "This page · a live YouTube Short: 'Made with AI', read from the hidden description", "how-this-was-made-section-view-model, yt-shorts-video-title-view-model");
+    await settle(); await retryUntilLoaded(); await snap(); await sleep(3800); await logCards("YouTube Short");
+    await openPopupOn("https://www.youtube.com/watch?v=ODyROOW1dCo", "This page · Google's Veo 3 launch video: only 'Auto-dubbed', scoped to audio. The tool does not guess more", "how-this-was-made-section-view-model, ytd-watch-metadata #description");
+    await settle(); await retryUntilLoaded(); await snap(); await sleep(3800); await logCards("YouTube Veo 3");
 
-    // 6. Right-click a passage: footer note covers illustrations only.
-    await openPopupOn(`${origin}/blog-footnote-disclosure.html`, "Right-click → Check this passage · an editor's note covers the illustrations only");
-    await seedPending({ kind: "passage", selectionText: "Nobody had expected the levee to hold", pageUrl: target.url() });
-    await popup.reload(); await dress("Right-click → Check this passage · the passage stays 'Nothing found'; the note is scoped to images", true); await snap();
-    await settle(); await sleep(3800); await scroll(".card:nth-child(3)"); await sleep(2000); await scroll(".card:last-child"); await sleep(2800);
+    // 6. Right-click a passage on Daily Maverick: the article's own postscript says the header images were made in Midjourney.
+    await openPopupOn("https://www.dailymaverick.co.za/article/2022-09-13-an-ai-generated-image-wins-art-competition-and-causes-uproar/", "Right-click → Check this passage · Daily Maverick: the article's postscript covers its header images only");
+    await seedPending({ kind: "passage", selectionText: "A few days later, a screenshot of Allen’s Discord announcement was posted on Twitter", pageUrl: target.url() });
+    await popup.reload(); await dress("Right-click → Check this passage · the passage stays 'Nothing found'; the disclosure is scoped to images", true); await snap();
+    await settle(); await sleep(3800); await logCards("Daily Maverick passage");
+    await scroll(".card:nth-child(3)"); await sleep(2000); await scroll(".card:last-child"); await sleep(2800);
 
-    // 7. Right-click an image: no credentials → opt-in reverse search; stub credentials → Invalid.
-    await openPopupOn(`${origin}/blog-with-images.html`, "Right-click → Verify this image · nothing embedded, so reverse search is offered (opt-in)");
-    await seedPending({ kind: "image", srcUrl: `${origin}/img/plain.png`, pageUrl: target.url() });
-    await popup.reload(); await dress("Right-click → Verify this image · nothing embedded, so reverse search is offered (opt-in)", true); await snap();
-    await settle(); await sleep(3500);
-    await seedPending({ kind: "image", srcUrl: `${origin}/img/signed.jpg`, pageUrl: target.url() });
-    await popup.reload(); await dress("Right-click → Verify this image · a broken C2PA container is reported as Invalid", true); await snap();
-    await settle(); await sleep(3200);
+    // 7. Right-click an image: a signed C2PA test file published by the C2PA organisation, then an unsigned AI-made header image.
+    const signedUrl = "https://raw.githubusercontent.com/c2pa-org/public-testfiles/main/legacy/1.4/image/jpeg/adobe-20220124-CA.jpg";
+    await openPopupOn(signedUrl, "Right-click → Verify this image · a signed test file from the C2PA organisation's public test set");
+    await seedPending({ kind: "image", srcUrl: signedUrl, pageUrl: target.url() });
+    await popup.reload(); await dress("Right-click → Verify this image · the file is fetched by the page and verified on this device", true); await snap();
+    await settle(); await sleep(4000); await logCards("C2PA test file (Adobe)");
+    const cameraUrl = "https://raw.githubusercontent.com/c2pa-org/public-testfiles/main/legacy/1.4/image/jpeg/truepic-20230212-camera.jpg";
+    await openPopupOn(cameraUrl, "Right-click → Verify this image · a Truepic camera capture from the same test set");
+    await seedPending({ kind: "image", srcUrl: cameraUrl, pageUrl: target.url() });
+    await popup.reload(); await dress("Right-click → Verify this image · a 2023 Truepic capture that fails today's validation is reported Invalid, not glossed over", true); await snap();
+    await settle(); await sleep(4000); await logCards("C2PA test file (Truepic)");
+    await openPopupOn("https://www.infoq.com/articles/ai-ml-data-engineering-trends-2026/", "Right-click → Verify this image · an ordinary photo on InfoQ carries no Content Credentials");
+    const plainImage = await readableImage();
+    if (plainImage) {
+      await seedPending({ kind: "image", srcUrl: plainImage, pageUrl: target.url() });
+      await popup.reload(); await dress("Right-click → Verify this image · nothing embedded, so a reverse image search is offered (opt-in, address only)", true); await snap();
+      await settle(); await sleep(4000); await logCards("InfoQ image");
+    } else console.log("\n[InfoQ image] no readable image; scene skipped");
 
     // 8. Link tab: the same Short by URL.
     await dress("Link · paste a YouTube link; its public page is read without opening a tab", false);
     await popup.click("#tab-link"); await sleep(700);
     await popup.fill("#link-input", SHORT); await sleep(900);
-    await popup.click("#check-link"); await settle("#results-link"); await sleep(3500);
+    await popup.click("#check-link"); await settle("#results-link"); await sleep(3500); await logCards("Link", "#results-link");
 
     // 9. Image tab: real c2pa-rs files.
     await caption("Image · C.jpg from the c2pa-rs test suite: Signature valid, with the recorded steps");
     await popup.click("#tab-image"); await sleep(600);
-    await popup.setInputFiles("#image-input", C2PA("C.jpg")); await settle("#results-image"); await sleep(3800);
+    await popup.setInputFiles("#image-input", C2PA("C.jpg")); await settle("#results-image"); await sleep(3800); await logCards("Image C.jpg", "#results-image");
     await caption("Image · E-sig-CA.jpg: Invalid signature, so its claims are shown as unverified");
-    await popup.setInputFiles("#image-input", C2PA("E-sig-CA.jpg")); await settle("#results-image"); await sleep(3400);
+    await popup.setInputFiles("#image-input", C2PA("E-sig-CA.jpg")); await settle("#results-image"); await sleep(3400); await logCards("Image E-sig-CA.jpg", "#results-image");
     await caption("Image · no_manifest.jpg: Nothing found, and absence is never proof");
     await popup.setInputFiles("#image-input", C2PA("no_manifest.jpg")); await settle("#results-image"); await sleep(3200);
     await caption("Everything ran on this device. No scores, no uploads. Evidence and its source, nothing more.");

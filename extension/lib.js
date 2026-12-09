@@ -71,9 +71,11 @@
   const MAX_LINE = 300;
 
   // Explicit, labelled disclosures only. No sentence-level verdicts, no scores.
-  const LABELLED = /^(?:ai|a\.i\.|generative ai|ai[- ]use|ai[- ]usage|ai[- ]assistance|ai[- ]content|ai[- ]transparency)\s*(?:disclosure|statement|notice|note)\s*[:\-–—]\s*\S/i;
-  const DISCLOSURE_LABEL = /^(?:disclosure|editors?'?s?'? note|transparency note|note from the editors?)\s*[:\-–—]\s*.*\b(?:ai|artificial intelligence|machine[- ]generated|automation technology|automated|large language model|llm|chatgpt|gemini|claude|copilot|midjourney|dall[- ]?e|stable diffusion|sora|veo|runway|firefly)\b/i;
-  const SELF_DESCRIBING = /\b(?:this (?:article|post|story|text|piece|content|image|video|audio|transcript|summary)|portions? of this (?:article|post|story|content))\b[^.]{0,120}\b(?:(?:was|were|has been|have been|is|are)\s+(?:partly\s+|partially\s+|wholly\s+|entirely\s+)?(?:written|generated|created|produced|drafted|composed|translated|summari[sz]ed|edited|made|assisted)\s+(?:with|using|by)\b[^.]{0,60}\b(?:ai|artificial intelligence|automation technology|a large language model|an? llm|chatgpt|gemini|claude|copilot|generative|natural language generation|sora|veo|midjourney|dall[- ]?e|stable diffusion|runway|kling|pika|firefly|suno|elevenlabs|heygen|synthesia)|ai[- ](?:generated|assisted|written|produced|created|translated))/i;
+  const LABELLED = /^[\[(]?\s*(?:ai|a\.i\.|generative ai|ai[- ]use|ai[- ]usage|ai[- ]assistance|ai[- ]content|ai[- ]transparency)\s*(?:disclosure|statement|notice|note)\s*[:\-–—]\s*\S/i;
+  const DISCLOSURE_LABEL = /^[\[(]?\s*(?:disclosure|editors?'?s?'? note|transparency note|note from the editors?)\s*[:\-–—]\s*.*\b(?:ai|artificial intelligence|machine[- ]generated|automation technology|automated|large language model|llm|chatgpt|gemini|claude|copilot|midjourney|dall[- ]?e|stable diffusion|sora|veo|runway|firefly)\b/i;
+  const SELF_DESCRIBING = /\b(?:this (?:blog )?(?:article|post|story|text|piece|content|image|video|audio|transcript|summary)|portions? of this (?:article|post|story|content))\b[^.]{0,120}\b(?:(?:was|were|has been|have been|is|are)\s+(?:partly\s+|partially\s+|wholly\s+|entirely\s+)?(?:written|generated|created|produced|drafted|composed|translated|summari[sz]ed|edited|made|assisted)\s+(?:with|using|by)\b[^.]{0,60}\b(?:ai|artificial intelligence|automation technology|automated insights|automated (?:content|writing|news) (?:engine|system|platform)|a large language model|an? llm|chatgpt|gemini|claude|copilot|generative|natural language generation|sora|veo|midjourney|dall[- ]?e|stable diffusion|runway|kling|pika|firefly|suno|elevenlabs|heygen|synthesia)|ai[- ](?:generated|assisted|written|produced|created|translated))/i;
+  // "Our writers and editors used an in-house natural language generation platform to assist with portions of this article" (Bankrate).
+  const TOOL_FIRST = /\b(?:used|using)\s+an?\s+(?:in-house\s+|proprietary\s+|internal\s+)?(?:natural language generation|nlg|ai|generative ai|automation|automated content)\s+(?:platform|engine|tool|model|system)\b[^.]{0,40}\b(?:to (?:assist with|help (?:write|draft)|write|draft|generate|produce)|for)\s+(?:portions of\s+)?this (?:blog )?(?:article|post|story)\b/i;
 
   /** Returns the first explicit AI-use disclosure line in `text`, or null. */
   function findDisclosure(text) {
@@ -83,7 +85,7 @@
       if (LABELLED.test(line) || DISCLOSURE_LABEL.test(line)) return line;
     }
     for (const line of lines) {
-      if (SELF_DESCRIBING.test(line)) return line;
+      if (SELF_DESCRIBING.test(line) || TOOL_FIRST.test(line)) return line;
     }
     return null;
   }
@@ -476,7 +478,8 @@
   }
   /** "Published X, updated Y" from normalised dates; the updated part is dropped when absent or equal. */
   function describeDates({ published, modified } = {}) {
-    if (published && modified && modified !== published) return `Published ${published}, updated ${modified}`;
+    // An "updated" date that is not after the published date is metadata noise, not an update.
+    if (published && modified && modified > published) return `Published ${published}, updated ${modified}`;
     if (published) return `Published ${published}`;
     if (modified) return `Updated ${modified}`;
     return null;

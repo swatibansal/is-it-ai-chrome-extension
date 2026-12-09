@@ -12,7 +12,10 @@
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 15000);
     try {
-      const res = await fetch(url, { credentials: "include", cache: "force-cache", signal: ctrl.signal });
+      // Same request the page made (cookies included); CORS hosts that reject credentials get a cookie-less retry.
+      let res;
+      try { res = await fetch(url, { credentials: "include", cache: "force-cache", signal: ctrl.signal }); }
+      catch (first) { if (first?.name === "AbortError") throw first; res = await fetch(url, { credentials: "omit", cache: "force-cache", signal: ctrl.signal }); }
       if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
       const type = res.headers.get("content-type") || "";
       if (type && !/^image\//i.test(type)) return { ok: false, error: "not-image" };
@@ -45,20 +48,38 @@
     "timed out": ["The image took too long to load", "Try again once the page has finished loading."],
   };
 
+  async function fetchFromPopup(url) {
+    try {
+      const res = await fetch(url, { credentials: "omit", cache: "force-cache" });
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+      const type = res.headers.get("content-type") || "";
+      if (type && !/^image\//i.test(type)) return { ok: false, error: "not-image" };
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength > MAX) return { ok: false, error: "too-large" };
+      return { ok: true, bytes: new Uint8Array(buf), contentType: type, size: buf.byteLength };
+    } catch { return { ok: false, error: "cross-site" }; }
+  }
+
   self.IsItAI.registerPending("image", async (request, tab, ui) => {
     const { evidence, KIND, STATUS } = ui;
     const url = request.srcUrl;
     const name = nameOf(url), host = hostOf(url);
     ui.renderCards([evidence({ kind: KIND.SIGNED, status: "loading", title: `Reading ${name} from the page…` })]);
-    const [{ result } = {}] = await chrome.scripting.executeScript({
+    let [{ result } = {}] = await chrome.scripting.executeScript({
       target: { tabId: tab.id, frameIds: [request.frameId || 0] }, func: fetchImageInPage, args: [url, MAX],
     });
+    if (result?.error === "cross-site") {
+      // Pages served with a sandbox CSP (raw.githubusercontent.com, some CDNs) cannot fetch even their own
+      // images. The popup may: activeTab grants the checked tab's origin, so same-site images still work.
+      result = await fetchFromPopup(url);
+    }
     if (!result?.ok) {
       const [title, hint] = REASONS[result?.error] || [`The image could not be read (${result?.error || "unknown error"})`, "Save it and use the Image tab."];
       return [evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, statusText: STATUS_LABEL.COULD_NOT_CHECK, title, detail: hint,
         sourceUrl: url, sourceLabel: `${name} on ${host}`, scope: "This image file" })];
     }
     ui.renderCards([evidence({ kind: KIND.SIGNED, status: "loading", title: "Checking for Content Credentials on this device…" })]);
-    return ui.verifyBytes(decode(result.base64), { label: `${name} from ${host}`, name, mime: result.contentType, url });
+    const bytes = result.bytes || decode(result.base64);
+    return ui.verifyBytes(bytes, { label: `${name} from ${host}`, name, mime: result.contentType, url });
   });
 })();

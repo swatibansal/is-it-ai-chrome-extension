@@ -141,6 +141,14 @@ test("Show on page scrolls to the finding and outlines it briefly; unknown ancho
   await popup.close();
 });
 
+test("blog whose rel=author link says 'See full bio' falls back to the JSON-LD author; correction note is a disclosure", async () => {
+  const r = await checkPage(`${origin}/blog-generic-author-link.html`, "page-blog-generic-author-link");
+  assert.equal(r[0].kind, "Attribution"); assert.match(r[0].title, /Liliana Hall/); assert.match(r[0].detail, /JSON-LD NewsArticle/);
+  assert.equal(r[0].source, "https://example.com/profiles/lhall/");
+  const disc = r.find(c => c.kind === "Platform disclosure");
+  assert.ok(disc, JSON.stringify(r)); assert.match(disc.detail, /assisted by an AI engine/);
+});
+
 test("blog with a generic staff byline and almost no readable text", async () => {
   const r = await checkPage(`${origin}/blog-staff-byline.html`, "page-blog-staff");
   assert.equal(r[0].kind, "Attribution"); assert.equal(r[0].status, "Weak byline"); assert.match(r[0].detail, /generic byline/);
@@ -432,6 +440,24 @@ test("stale pending request is ignored", async () => {
   const r = await cards(popup, "#results-page");
   assert.match(r[0].title, /Jane Writer/);
   assert.deepEqual(await popup.evaluate(() => chrome.storage.session.get("pendingRequest")), {});
+  await popup.close();
+});
+
+test("right-click image on a sandboxed page: the page cannot fetch, the popup falls back and verifies", async () => {
+  // raw.githubusercontent.com style: a CSP sandbox makes the page's origin opaque, so its own fetch fails.
+  await context.route("https://sandboxed.example/page.html", route => route.fulfill({ status: 200, contentType: "text/html",
+    headers: { "content-security-policy": "default-src 'none'; img-src https://sandboxed.example; style-src 'unsafe-inline'; sandbox" },
+    body: '<img src="https://sandboxed.example/signed.jpg" width="300" height="200" alt="">' }));
+  await context.route("https://sandboxed.example/signed.jpg", route => route.fulfill({ status: 200, contentType: "image/jpeg", body: img.jpeg({ withC2PA: true }) }));
+  await target.goto("https://sandboxed.example/page.html");
+  const popup = await openPopupFor(context, extId, target);
+  await popup.click("#tab-page");
+  await seedPending(popup, { kind: "image", srcUrl: "https://sandboxed.example/signed.jpg", pageUrl: target.url() });
+  await popup.reload(); await settle(popup);
+  const r = await cards(popup, "#results-page");
+  if (BUNDLE_BUILT) { assert.equal(r[0].status, "Invalid"); assert.match(r[0].title, /container is unreadable/); }
+  else { assert.equal(r[0].status, "Credentials present, unverified"); }
+  assert.equal(r[0].source, "https://sandboxed.example/signed.jpg");
   await popup.close();
 });
 

@@ -178,7 +178,9 @@
 
   let author = null;
   const relAuthor = scope.querySelector('a[rel~="author"]') || (article ? null : document.querySelector('a[rel~="author"]'));
-  if (relAuthor && text(relAuthor)) author = { name: clip(text(relAuthor), 120), url: relAuthor.href, via: "rel=author link" };
+  // Some sites (CNET) put "See full bio" in the rel=author link; that is a label, not a name.
+  const GENERIC_LINK = /^(?:see (?:full )?bio|full bio|view (?:full )?(?:profile|bio)|profile|author|bio|read more|more)$/i;
+  if (relAuthor && text(relAuthor) && !GENERIC_LINK.test(text(relAuthor))) author = { name: clip(text(relAuthor), 120), url: relAuthor.href, via: "rel=author link" };
   if (!author) { const a = jsonLdAuthor(); if (a) author = { ...a, name: clip(a.name, 120) }; }
   if (!author) {
     const el = scope.querySelector('[itemprop="author"] [itemprop="name"], [itemprop="author"], [rel="author"], .byline, .author, [class*="byline" i], [class*="author-name" i]');
