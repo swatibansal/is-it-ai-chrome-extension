@@ -387,6 +387,31 @@
     return SOURCE_TYPES[key] || `Source type: ${key}`;
   }
 
+  /**
+   * Explains why Content Credentials failed validation, from the C2PA status codes. An expired
+   * signing certificate (common on phone photos checked months later) is not evidence of tampering
+   * and must not be described as such; a data-hash mismatch is.
+   */
+  function describeInvalidCredentials(codes = []) {
+    const list = codes.filter(Boolean);
+    const has = re => list.some(c => re.test(c));
+    const shown = list.join(", ") || "validation failed";
+    if (has(/^assertion\.dataHash\.mismatch$|^assertion\.(?:bmff|boxes)Hash\.mismatch$/)) {
+      return { title: "Content Credentials are invalid: the image data was changed after signing",
+        detail: `The pixels no longer match the hash that was signed (${shown}). The file was edited, re-encoded or replaced after its credentials were attached, so every recorded claim is unverified.` };
+    }
+    if (has(/^signingCredential\.expired$/) && !has(/mismatch|untrusted|revoked|invalid/)) {
+      return { title: "Content Credentials signed with a certificate that has since expired",
+        detail: `The signing certificate had expired by the time of this check and the file carries no trusted timestamp, so the signature cannot be confirmed today (${shown}). This is common for phone photos checked months later and is not by itself a sign of tampering, but the recorded claims below are unverified.` };
+    }
+    if (has(/^signingCredential\.revoked$/)) {
+      return { title: "Content Credentials signed with a revoked certificate",
+        detail: `The signing certificate has been revoked by its issuer (${shown}), so the signature can no longer be relied on. Treat every recorded claim as unverified.` };
+    }
+    return { title: "Content Credentials are invalid",
+      detail: `The signature or the signed data does not check out (${shown}). The file may have been altered after signing, or the credentials were tampered with. Treat every recorded claim as unverified.` };
+  }
+
   /** Builds a normalized evidence card. */
   function evidence({ kind, status, statusText, title, detail, sourceLabel, sourceUrl, scope }) {
     return {
@@ -490,7 +515,7 @@
   return {
     KIND, STATUS, STATUS_LABEL, MAX_LINE, MENU_PASSAGE, MENU_IMAGE, pendingRequestFromMenuClick, isPendingActionable,
     findDisclosure, safeHttpUrl, parseYouTubeUrl, isSingleUrl, isRestrictedUrl, youTubeEntryType, parseYouTubeWatchHtml,
-    detectC2PA, sniffFormat, describeSourceType, detectPlatform, platformById, PLATFORMS, evidence, explainPageError,
+    detectC2PA, sniffFormat, describeSourceType, describeInvalidCredentials, detectPlatform, platformById, PLATFORMS, evidence, explainPageError,
     summaryText,
     disclosureScope, scopeText, scopeCoversText, normaliseDate, describeDates,
   };

@@ -2,7 +2,7 @@
 // All extracted text is rendered as text; links are shown only when they are http(s).
 (() => {
   "use strict";
-  const { KIND, STATUS, STATUS_LABEL, safeHttpUrl, isRestrictedUrl, parseYouTubeUrl, isSingleUrl, parseYouTubeWatchHtml, detectC2PA, describeSourceType, platformById, evidence, explainPageError, isPendingActionable, summaryText } = self.ContentEvidence;
+  const { KIND, STATUS, STATUS_LABEL, safeHttpUrl, isRestrictedUrl, parseYouTubeUrl, isSingleUrl, parseYouTubeWatchHtml, detectC2PA, describeSourceType, describeInvalidCredentials, platformById, evidence, explainPageError, isPendingActionable, summaryText } = self.ContentEvidence;
 
   const VERIFY_URL = "https://verify.contentauthenticity.org/";
   const MAX_IMAGE_BYTES = 64 * 1024 * 1024;
@@ -505,9 +505,8 @@
     const meta = { sourceLabel: source.label, sourceUrl: source.url, scope: "This image file" };
     const cards = [];
     if (v.validationState === "Invalid" || v.failures?.length) {
-      cards.push(evidence({ kind: KIND.SIGNED, status: STATUS.INVALID, statusText: STATUS_LABEL.INVALID, title: "Content Credentials are invalid",
-        detail: `The signature or the signed data does not check out (${v.failures.map(f => f.code).join(", ") || "validation failed"}). The file may have been altered after signing, or the credentials were tampered with. Treat every recorded claim as unverified.`,
-        ...meta }));
+      const why = describeInvalidCredentials((v.failures || []).map(f => f.code));
+      cards.push(evidence({ kind: KIND.SIGNED, status: STATUS.INVALID, statusText: STATUS_LABEL.INVALID, title: why.title, detail: why.detail, ...meta }));
     } else {
       const trusted = v.validationState === "Trusted";
       cards.push(evidence({ kind: KIND.SIGNED, status: STATUS.FOUND, statusText: trusted ? STATUS_LABEL.SIGNER_TRUSTED : STATUS_LABEL.SIGNATURE_VALID,

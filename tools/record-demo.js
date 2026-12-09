@@ -1,8 +1,8 @@
-// Records docs/demo/isitai-demo.webm: a captioned walkthrough of every feature, driven through the
+// Records docs/demo/isitai-demo-v2.webm: a captioned walkthrough of every feature, driven through the
 // real popup in Chromium against live public pages (CNET, Yahoo Finance, BuzzFeed, LinkedIn, InfoQ,
-// YouTube, Daily Maverick, the C2PA organisation's public test files) plus the c2pa-rs image fixtures.
-// Needs network. Usage: npm run demo. The log lists every scene's cards so the run can be checked
-// without the video.
+// YouTube, Daily Maverick, Pixel 10 Pro photos on Wikimedia Commons, the C2PA organisation's public
+// test files) plus the c2pa-rs image fixtures. Needs network. Usage: npm run demo (DEMO_OUT=name.webm
+// to write elsewhere). The log lists every scene's cards so the run can be checked without the video.
 //
 // One page is recorded: the popup, centred left, with a caption bar and a panel on the right that
 // shows a screenshot of the page being checked (refreshed per scene and after Show on page).
@@ -18,11 +18,18 @@ const { serveFixtures, stageExtension, launch } = require("../tests/harness");
 
 const ROOT = path.resolve(__dirname, "..");
 const OUT_DIR = path.join(ROOT, "docs", "demo");
-const OUT = path.join(OUT_DIR, "isitai-demo.webm");
+const OUT = path.join(OUT_DIR, process.env.DEMO_OUT || "isitai-demo-v2.webm");
 const SIZE = { width: 1024, height: 640 };
 const SHORT = "https://www.youtube.com/shorts/KoOY36Glshc";
 const INFOQ = "https://www.infoq.com/articles/ai-ml-data-engineering-trends-2026/";
 const BUZZFEED = "https://www.buzzfeed.com/astoldtobuzzy/the-dolomites-ai-cowritten";
+// Originals on Wikimedia Commons keep the camera's Content Credentials: a Pixel 10 Pro temple photo
+// (CC BY-SA 4.0, 舟集 Boattoad, 2026-10-18) and "Star Maiden" (CC BY-SA 3.0, Lovetheblahaj), whose
+// Pixel signing certificate has since expired.
+const PIXEL_VALID = "https://upload.wikimedia.org/wikipedia/commons/8/85/2026_%E9%8A%85%E5%B1%B1%E9%A4%A8%E7%A5%9E%E5%83%8F_03_%E8%99%8E%E7%88%BA%26%E9%A6%99%E7%88%90.jpg";
+const PIXEL_EXPIRED = "https://upload.wikimedia.org/wikipedia/commons/e/e8/%22Star_Maiden%22.jpg";
+const AUTHOR = "Swati Bansal";
+const REPO = "github.com/swatibansal/is-it-ai-chrome-extension";
 const C2PA = name => path.join(ROOT, "tests", "fixtures", "c2pa", name);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -132,9 +139,18 @@ function findFfmpeg() {
     }, { text: caption, withPage });
   };
   const caption = text => popup.evaluate(t => { const el = document.getElementById("demo-caption"); if (el) el.textContent = t; }, text);
-  const snap = async () => {
+  const setPanel = (label, src) => popup.evaluate(({ label, src }) => {
+    const span = document.querySelector("#demo-page span"); if (span) span.textContent = label;
+    const img = document.querySelector("#demo-page img"); if (img) img.src = src;
+  }, { label, src });
+  const snap = async (label = "The page being checked") => {
     const shot = await target.screenshot({ type: "jpeg", quality: 70 });
-    await popup.evaluate(src => { const img = document.querySelector("#demo-page img"); if (img) img.src = src; }, `data:image/jpeg;base64,${shot.toString("base64")}`);
+    await setPanel(label, `data:image/jpeg;base64,${shot.toString("base64")}`);
+  };
+  // Image tab scenes: show the dropped file itself, so the viewer sees what was verified.
+  const showFile = async file => {
+    const mime = /\.png$/i.test(file) ? "image/png" : "image/jpeg";
+    await setPanel(`The file being checked · ${path.basename(file)}`, `data:${mime};base64,${fs.readFileSync(file).toString("base64")}`);
   };
   // Transition cards. `section` fades a card in and keeps it in sessionStorage so the next popup
   // navigation remounts it instantly; `reveal` fades it out once the scene is dressed.
@@ -153,11 +169,14 @@ function findFfmpeg() {
     await popup.locator('[aria-busy="true"]').waitFor({ state: "detached", timeout: 40000 }).catch(() => {});
   };
   // YouTube renders the description late; a real user would click Check again, so the demo does too.
-  const retryUntilLoaded = async (tries = 3) => {
+  // `expectLabel` also retries when the label section itself has not been rendered yet.
+  const retryUntilLoaded = async (tries = 3, expectLabel = false) => {
     for (let i = 0; i < tries; i++) {
-      const pending = await popup.locator('#results-page .card [data-field="title"]', { hasText: "has not loaded" }).count();
+      const titles = popup.locator('#results-page .card [data-field="title"]');
+      const pending = await titles.filter({ hasText: "has not loaded" }).count()
+        + (expectLabel ? await titles.filter({ hasText: /No .How this was made. label/ }).count() : 0);
       if (!pending) return;
-      await sleep(3000); await popup.click("#check-page"); await settle();
+      await sleep(4000); await popup.click("#check-page"); await settle();
     }
   };
   const openPopupOn = async (url, text, waitFor) => {
@@ -181,7 +200,12 @@ function findFfmpeg() {
   // Right-click scenes: seed the request the context menu would have stored, reopen the popup, dress it.
   const rightClick = async (req, text) => {
     await seedPending({ ...req, pageUrl: target.url() });
-    await popup.reload(); await dress(text, true); await snap(); await reveal();
+    await popup.reload(); await dress(text, true);
+    // For an image on an article page, show the image itself rather than the page; image URLs opened as
+    // the page are already what the screenshot shows (and Commons rate-limits repeat original downloads).
+    if (req.kind === "image" && req.srcUrl !== target.url()) await setPanel("The image being checked", req.srcUrl);
+    else await snap(req.kind === "image" ? "The image being checked" : "The page being checked");
+    await reveal();
   };
   const scroll = async sel => { await popup.locator(sel).first().scrollIntoViewIfNeeded(); await sleep(900); };
 
@@ -208,7 +232,7 @@ function findFfmpeg() {
     // 0. Title card, then the How to use panel.
     await popup.goto(`chrome-extension://${extId}/popup.html`);
     await dress("IsItAI · How to use, shown on first run", false);
-    await cardOn({ kicker: "Chrome extension", title: "IsItAI", sub: "Shows where evidence of AI use comes from and what it applies to. Bylines, disclosures, platform labels and Content Credentials, read on your device. No scores, no verdicts, no uploads.", foot: "Recorded against live public pages on 2026-12-09" }, true);
+    await cardOn({ kicker: "Chrome extension", title: "IsItAI", sub: "Shows where evidence of AI use comes from and what it applies to. Bylines, disclosures, platform labels and Content Credentials, read on your device. No scores, no verdicts, no uploads.", foot: `${AUTHOR} · ${REPO} · recorded against live public pages on 2026-12-09` }, true);
     await sleep(4200); await reveal();
     await popup.click("#help-toggle");
     await sleep(3200);
@@ -242,7 +266,7 @@ function findFfmpeg() {
     await openPopupOn(SHORT, "This page · a live YouTube Short: 'Made with AI', read from the hidden description", "how-this-was-made-section-view-model, yt-shorts-video-title-view-model");
     await reveal(); await settle(); await retryUntilLoaded(); await snap(); await sleep(3400); await logCards("YouTube Short");
     await openPopupOn("https://www.youtube.com/watch?v=ODyROOW1dCo", "This page · Google's Veo 3 launch video: only 'Auto-dubbed', scoped to audio. The tool does not guess more", "how-this-was-made-section-view-model, ytd-watch-metadata #description");
-    await settle(); await retryUntilLoaded(); await snap(); await sleep(3400); await logCards("YouTube Veo 3");
+    await settle(); await retryUntilLoaded(4, true); await snap(); await sleep(3400); await logCards("YouTube Veo 3");
 
     // 3. Right-click a passage: BuzzFeed, where the article's disclosure covers the text, then Daily Maverick, where it does not.
     await section({ kicker: "3 of 5", title: "Right-click → Check this passage", sub: "Select text and right-click. The passage is shown beside the byline, the dates and every disclosure on the page, each with the scope it actually covers." });
@@ -255,21 +279,23 @@ function findFfmpeg() {
     await settle(); await sleep(3400); await logCards("Daily Maverick passage");
     await scroll(".card:nth-child(3)"); await sleep(1800); await scroll(".card:last-child"); await sleep(2400);
 
-    // 4. Right-click an image: signed C2PA test files published by the C2PA organisation, then an unsigned photo.
-    await section({ kicker: "4 of 5", title: "Right-click → Verify this image", sub: "The actual file is fetched and its Content Credentials are validated on this device. Credentials present, Signature valid and Signer trusted are reported separately." });
+    // 4. Right-click an image: real Pixel 10 Pro photos on Wikimedia Commons, a C2PA test file on a sandboxed page, then an unsigned photo.
+    await section({ kicker: "4 of 5", title: "Right-click → Verify this image", sub: "The actual file is fetched and its Content Credentials are validated on this device. Credentials present, Signature valid, Signer trusted and Invalid are reported separately, with the reason." });
+    await openPopupOn(PIXEL_VALID, "Right-click → Verify this image · a Pixel 10 Pro photo on Wikimedia Commons, the original file as uploaded");
+    await rightClick({ kind: "image", srcUrl: PIXEL_VALID }, "Right-click → Verify this image · Signature valid, signed by Google LLC: captured with computational photography");
+    await settle(); await sleep(4200); await logCards("Commons Pixel 10 Pro photo");
+    await openPopupOn(PIXEL_EXPIRED, "Right-click → Verify this image · another Pixel photo on Commons, taken months ago");
+    await rightClick({ kind: "image", srcUrl: PIXEL_EXPIRED }, "Right-click → Verify this image · the phone's signing certificate has expired: reported as Invalid, with the reason, not as tampering");
+    await settle(); await sleep(4200); await logCards("Commons Pixel photo, expired certificate");
     const signedUrl = "https://raw.githubusercontent.com/c2pa-org/public-testfiles/main/legacy/1.4/image/jpeg/adobe-20220124-CA.jpg";
-    await openPopupOn(signedUrl, "Right-click → Verify this image · a signed test file from the C2PA organisation's public test set");
-    await rightClick({ kind: "image", srcUrl: signedUrl }, "Right-click → Verify this image · the file is fetched by the page and verified on this device");
-    await settle(); await sleep(3800); await logCards("C2PA test file (Adobe)");
-    const cameraUrl = "https://raw.githubusercontent.com/c2pa-org/public-testfiles/main/legacy/1.4/image/jpeg/truepic-20230212-camera.jpg";
-    await openPopupOn(cameraUrl, "Right-click → Verify this image · a Truepic camera capture from the same test set");
-    await rightClick({ kind: "image", srcUrl: cameraUrl }, "Right-click → Verify this image · a 2023 Truepic capture that fails today's validation is reported Invalid, not glossed over");
-    await settle(); await sleep(3800); await logCards("C2PA test file (Truepic)");
+    await openPopupOn(signedUrl, "Right-click → Verify this image · a signed test file from the C2PA organisation's public test set, on a sandboxed GitHub page");
+    await rightClick({ kind: "image", srcUrl: signedUrl }, "Right-click → Verify this image · the page cannot fetch its own file here, so the popup fetches it and verifies it on this device");
+    await settle(); await sleep(3600); await logCards("C2PA test file (Adobe)");
     await openPopupOn(INFOQ, "Right-click → Verify this image · an ordinary photo on InfoQ carries no Content Credentials");
     const plainImage = await readableImage();
     if (plainImage) {
       await rightClick({ kind: "image", srcUrl: plainImage }, "Right-click → Verify this image · nothing embedded, so a reverse image search is offered (opt-in, address only)");
-      await settle(); await sleep(3800); await logCards("InfoQ image");
+      await settle(); await sleep(3600); await logCards("InfoQ image");
     } else console.log("\n[InfoQ image] no readable image; scene skipped");
 
     // 5. Link and Image tabs.
@@ -278,12 +304,12 @@ function findFfmpeg() {
     await reveal(); await popup.click("#tab-link"); await sleep(400);
     await popup.fill("#link-input", SHORT); await sleep(900);
     await popup.click("#check-link"); await settle("#results-link"); await sleep(3200); await logCards("Link", "#results-link");
-    await caption("Image · C.jpg from the c2pa-rs test suite: Signature valid, with the recorded steps");
+    await dress("Image · C.jpg from the c2pa-rs test suite: Signature valid, with the recorded steps", true); await showFile(C2PA("C.jpg"));
     await popup.click("#tab-image"); await sleep(600);
     await popup.setInputFiles("#image-input", C2PA("C.jpg")); await settle("#results-image"); await sleep(3600); await logCards("Image C.jpg", "#results-image");
-    await caption("Image · E-sig-CA.jpg: Invalid signature, so its claims are shown as unverified");
+    await caption("Image · E-sig-CA.jpg: Invalid signature, so its claims are shown as unverified"); await showFile(C2PA("E-sig-CA.jpg"));
     await popup.setInputFiles("#image-input", C2PA("E-sig-CA.jpg")); await settle("#results-image"); await sleep(3200); await logCards("Image E-sig-CA.jpg", "#results-image");
-    await caption("Image · no_manifest.jpg: Nothing found, and absence is never proof");
+    await caption("Image · no_manifest.jpg: Nothing found, and absence is never proof"); await showFile(C2PA("no_manifest.jpg"));
     await popup.setInputFiles("#image-input", C2PA("no_manifest.jpg")); await settle("#results-image"); await sleep(3000);
 
     // Closing summary.
@@ -293,10 +319,10 @@ function findFfmpeg() {
       "LinkedIn and InfoQ: a byline, and an honest 'Nothing found'",
       "YouTube: 'Made with AI' and 'Auto-dubbed', each with its scope",
       "Passages: shown beside the byline, dates and disclosures that actually cover them",
-      "Images: Content Credentials validated locally, Valid and Invalid told apart",
+      "Images: a real Pixel 10 Pro photo verified locally, signed by Google; an expired certificate explained, not hidden",
       "Copy summary and Show on page make every finding checkable and shareable",
       "No scores, no verdicts, no uploads. Absence of evidence is never proof.",
-    ], foot: "Everything ran on this device." });
+    ], foot: `Everything ran on this device. ${AUTHOR} · ${REPO}` });
     await sleep(9000);
   } catch (err) {
     console.error("Walkthrough failed:", err);

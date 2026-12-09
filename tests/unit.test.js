@@ -222,3 +222,16 @@ test("findDisclosure: wording seen on live pages in December 2026", () => {
   assert.equal(lib.findDisclosure("We discuss how Automated Insights writes earnings stories for the AP."), null, "mentions are still not disclosures");
   assert.equal(lib.findDisclosure("Our team used an AI tool to analyse the survey data for this report's charts."), null, "tool use that is not about writing this article");
 });
+
+test("describeInvalidCredentials tells an expired certificate apart from tampering", () => {
+  const expired = lib.describeInvalidCredentials(["signingCredential.expired"]);
+  assert.match(expired.title, /expired/); assert.match(expired.detail, /not by itself a sign of tampering/); assert.match(expired.detail, /signingCredential\.expired/);
+  const hash = lib.describeInvalidCredentials(["assertion.dataHash.mismatch"]);
+  assert.match(hash.title, /changed after signing/); assert.match(hash.detail, /edited, re-encoded or replaced/);
+  const both = lib.describeInvalidCredentials(["signingCredential.expired", "assertion.dataHash.mismatch"]);
+  assert.match(both.title, /changed after signing/, "a hash mismatch outranks an expired certificate");
+  assert.match(lib.describeInvalidCredentials(["signingCredential.revoked"]).title, /revoked/);
+  const other = lib.describeInvalidCredentials(["claimSignature.mismatch"]);
+  assert.equal(other.title, "Content Credentials are invalid"); assert.match(other.detail, /claimSignature\.mismatch/);
+  assert.match(lib.describeInvalidCredentials([]).detail, /validation failed/);
+});
