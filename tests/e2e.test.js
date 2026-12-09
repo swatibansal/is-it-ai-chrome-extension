@@ -274,6 +274,38 @@ test("image: real C2PA files are verified locally (valid, invalid, none)", { ski
   await popup.close();
 });
 
+test("right-click image: no credentials offers opt-in reverse search; stub credentials are reported; cross-site is Could not check", async () => {
+  await context.route("https://blocked.example/**", route => route.abort());
+  await target.goto(`${origin}/blog-with-images.html`);
+  const popup = await openPopupFor(context, extId, target);
+  await popup.click("#tab-page");
+  await seedPending(popup, { kind: "image", srcUrl: `${origin}/img/plain.png`, pageUrl: target.url() });
+  await popup.reload(); await settle(popup);
+  let r = await cards(popup, "#results-page");
+  assert.equal(r[0].kind, "Unknown"); assert.equal(r[0].status, "Nothing found"); assert.match(r[0].title, /No Content Credentials/);
+  assert.equal(r[0].source, `${origin}/img/plain.png`);
+  assert.deepEqual(r[0].actions, ["Search with Google Lens", "Search with TinEye"]);
+  assert.match(r[0].detail, /third-party site with this image's address/);
+  await shoot(popup, "image-rightclick-missing");
+
+  await seedPending(popup, { kind: "image", srcUrl: `${origin}/img/signed.jpg`, pageUrl: target.url() });
+  await popup.reload(); await settle(popup);
+  r = await cards(popup, "#results-page");
+  if (BUNDLE_BUILT) { assert.equal(r[0].status, "Invalid"); assert.match(r[0].title, /container is unreadable/); }
+  else { assert.equal(r[0].status, "Credentials present, unverified"); }
+  assert.equal(r[0].source, `${origin}/img/signed.jpg`);
+  assert.deepEqual(r[0].actions, [], "no reverse search when credentials are present");
+
+  await seedPending(popup, { kind: "image", srcUrl: "https://blocked.example/pic.jpg", pageUrl: target.url() });
+  await popup.reload(); await settle(popup);
+  r = await cards(popup, "#results-page");
+  assert.equal(r[0].status, "Could not check"); assert.match(r[0].title, /image host did not allow/);
+  assert.match(r[0].detail, /use the Image tab/);
+  assert.deepEqual(r[0].actions, []);
+  await shoot(popup, "image-rightclick-crosssite");
+  await popup.close();
+});
+
 test("first run shows How to use; dismissing it is remembered; help reopens from header and footer", async () => {
   const popup = await openPopupFor(context, extId, target, { keepHelp: true });
   assert.equal(await popup.isVisible("#howto"), true, "How to use shows on first run");
