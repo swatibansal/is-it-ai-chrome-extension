@@ -20,7 +20,9 @@ Everything runs locally. The page is read only when you click the toolbar icon, 
 
 **Permission justification:**
 - `activeTab`: read the current tab only after the user clicks the toolbar button.
-- `scripting`: inject the read-only inspector into that tab.
+- `scripting`: inject the read-only inspector into that tab, and the temporary Show on page outline.
+- `contextMenus`: add the right-click entries Check this passage with IsItAI and Verify this image with IsItAI.
+- `storage`: keep a right-click request in session storage for up to a minute so the popup can show its result.
 - `https://www.youtube.com/*` (optional, requested on first use of the Link tab): fetch the public watch page of a pasted YouTube link to read its disclosure label.
 
 **Single purpose:** Surface provenance and disclosure evidence for the content the user is looking at.
