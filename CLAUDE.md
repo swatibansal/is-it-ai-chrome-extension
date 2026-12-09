@@ -5,6 +5,7 @@ Local-first Chrome Manifest V3 extension that shows where evidence of AI use com
 ## Layout
 
 - `extension/` is the unpacked extension. `lib.js` holds pure logic shared with tests; `inspect.js` is injected after `lib.js` into the active tab and must stay self-contained apart from `self.ContentEvidence`; `popup.js` only wires UI and maps results to evidence cards.
+- `background.js` registers the right-click entries (Check this passage, Verify this image) and stores a `pendingRequest` in `chrome.storage.session`; `pending.js` is the handler registry (`self.IsItAI.registerPending(kind, handler)`); handlers receive `(request, tab, ui)` and return cards. `popup.js` consumes the request on open and otherwise auto-runs.
 - `tests/unit.test.js` covers `lib.js`. `tests/e2e.test.js` drives the real popup in Chromium through `tests/harness.js`. Fixtures live in `tests/fixtures/`; screenshots are the Chrome test record.
 - `tools/make_icons.py` regenerates icons. `build.py` and `content-evidence/` are the superseded first prototype and can be deleted.
 
@@ -16,6 +17,7 @@ Local-first Chrome Manifest V3 extension that shows where evidence of AI use com
 
 ## Working rules
 
+- Badge texts come from `STATUS_LABEL` in `lib.js` and describe the evidence found, never a verdict. E2e tests seed `pendingRequest` (`seedPending` in `tests/e2e.test.js`) instead of clicking native menus, which Playwright cannot do.
 - Run `npm test` before claiming anything works, and `npm run test:live` after touching YouTube or C2PA detection. Add a fixture and an e2e case for every new page type or state.
 - Label evidence as **Signed provenance**, **Platform disclosure**, **Detector signal**, or **Unknown**; a byline is an **Attribution**. Every card shows its source and scope.
 - Distinguish missing credentials, invalid credentials, and an unavailable check. Never collapse them into one message.
