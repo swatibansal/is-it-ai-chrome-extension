@@ -2,7 +2,7 @@
 // All extracted text is rendered as text; links are shown only when they are http(s).
 (() => {
   "use strict";
-  const { KIND, STATUS, STATUS_LABEL, safeHttpUrl, isRestrictedUrl, parseYouTubeUrl, isSingleUrl, parseYouTubeWatchHtml, detectC2PA, describeSourceType, platformById, evidence, explainPageError, isPendingActionable } = self.ContentEvidence;
+  const { KIND, STATUS, STATUS_LABEL, safeHttpUrl, isRestrictedUrl, parseYouTubeUrl, isSingleUrl, parseYouTubeWatchHtml, detectC2PA, describeSourceType, platformById, evidence, explainPageError, isPendingActionable, summaryText } = self.ContentEvidence;
 
   const VERIFY_URL = "https://verify.contentauthenticity.org/";
   const MAX_IMAGE_BYTES = 64 * 1024 * 1024;
@@ -234,39 +234,35 @@
   }
 
   // ---- Summary line, clipboard copy, toolbar badge ---------------------------
-  let lastPageCards = [];
+  let lastPageCards = [], lastPageMeta = {};
+  // One line of what was found, in badge vocabulary. A presence-only C2PA hit is never called "signed".
   function summarise(cards) {
-    const found = cards.filter(c => c.status === STATUS.FOUND || c.status === STATUS.INVALID || c.statusText === "Weak byline");
+    const found = cards.filter(c => c.status === STATUS.FOUND || c.status === STATUS.INVALID || c.statusText === "Weak byline" || c.statusText === STATUS_LABEL.CREDENTIALS_PRESENT);
     if (!found.length) {
-      const partial = cards.find(c => c.status === STATUS.UNAVAILABLE);
-      return partial ? "Could not check this page fully" : "No byline, disclosure or credentials found";
+      return cards.some(c => c.status === STATUS.UNAVAILABLE) ? "Could not check this page fully" : "No byline, disclosure or credentials found";
     }
-    const bits = found.slice(0, 3).map(c => c.title.replace(/^Published byline: /, "Byline: ").replace(/^(YouTube|Instagram|Facebook|Threads|TikTok|Pinterest|LinkedIn) label: /, "$1: ").replace(/^(Instagram|Facebook|Threads|TikTok|Pinterest|LinkedIn|X|Vimeo) account: /, "Account: ").replace(/^Explicit AI-use disclosure in .*/, "AI-use disclosure").replace(/^Content Credentials embedded in an article image$/, "Signed image"));
-    return bits.join(" · ") + (found.length > 3 ? ` · +${found.length - 3} more` : "");
+    const short = c => c.title
+      .replace(/^Published byline: /, "Byline: ")
+      .replace(/^(YouTube|Instagram|Facebook|Threads|TikTok|Pinterest|LinkedIn) label: /, "$1: ")
+      .replace(/^(Instagram|Facebook|Threads|TikTok|Pinterest|LinkedIn|X|Vimeo) account: /, "Account: ")
+      .replace(/^Explicit AI-use disclosure in .*/, "AI-use disclosure")
+      .replace(/^Content Credentials embedded in an article image$/, STATUS_LABEL.CREDENTIALS_PRESENT);
+    return found.slice(0, 3).map(short).join(" · ") + (found.length > 3 ? ` · +${found.length - 3} more` : "");
   }
-  function showSummary(cards) {
+  function showSummary(cards, meta) {
     lastPageCards = cards;
+    lastPageMeta = meta || lastPageMeta;
     const box = $("#summary-page"); box.hidden = false;
     $("#summary-page-text").textContent = summarise(cards);
     const copy = $("#copy-page"); copy.textContent = "Copy summary"; copy.disabled = false;
   }
-  function summaryText(cards, url) {
-    const lines = [`IsItAI · ${url || ""}`.trim()];
-    for (const c of cards) {
-      lines.push(`- [${c.kind} · ${c.statusText || STATUS_TEXT[c.status] || c.status}] ${c.title}`);
-      if (c.quote) lines.push(`  “${c.quote}”`);
-      if (c.detail) lines.push(`  ${c.detail}`);
-      if (c.sourceUrl) lines.push(`  Source: ${c.sourceUrl}`);
-      if (c.scope) lines.push(`  Applies to: ${c.scope}`);
-    }
-    lines.push("Absence of evidence is not evidence of human-only authorship.");
-    return lines.join("\n");
-  }
+  // The report is built only from text already on the cards; nothing is fetched. Hand-off cards
+  // (a pointer to a second-opinion site) are not findings, so they are left out.
   async function copySummary() {
     const button = $("#copy-page");
     try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      await navigator.clipboard.writeText(summaryText(lastPageCards, tab?.url));
+      const report = summaryText(lastPageCards.filter(c => c.statusText !== "Hand-off"), { ...lastPageMeta, checkedAt: new Date().toISOString() });
+      await navigator.clipboard.writeText(report);
       button.textContent = "Copied";
     } catch {
       button.textContent = "Copy failed";
@@ -389,7 +385,7 @@
       if (!result || typeof result !== "object") throw new Error("The page returned no result");
       if (result.type === "youtube" || result.type === "platform") {
         const cards = result.type === "youtube" ? cardsForYouTube(result) : cardsForPlatform(result, tab.id);
-        renderCards(list, cards); showSummary(cards); setBadge(tab.id, cards);
+        renderCards(list, cards); showSummary(cards, { title: tab.title || result.title || "", url: tab.url }); setBadge(tab.id, cards);
         return;
       }
       let cards = cardsForArticle(result);
@@ -400,7 +396,7 @@
         cards = [...cards, ...cardsForImages(images || [], result.scopeName)];
         renderCards(list, cards);
       }
-      showSummary(cards); setBadge(tab.id, cards);
+      showSummary(cards, { title: tab.title || result.title || "", url: tab.url }); setBadge(tab.id, cards);
     } catch (err) {
       renderCards(list, [evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: "This page could not be checked",
         detail: explainPageError(err?.message, tab?.url) })]);
@@ -640,7 +636,7 @@
     renderCards(list, [evidence({ kind: KIND.UNKNOWN, status: "loading", title: "Reading the current tab…" })]);
     try {
       const cards = await handler(request, tab, ui);
-      if (Array.isArray(cards)) { renderCards(list, cards); showSummary(cards); setBadge(tab.id, cards); }
+      if (Array.isArray(cards)) { renderCards(list, cards); showSummary(cards, { title: tab.title || "", url: tab.url }); setBadge(tab.id, cards); }
     } catch (err) {
       renderCards(list, [evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: "This page could not be checked",
         detail: explainPageError(err?.message, tab?.url) })]);

@@ -51,6 +51,7 @@ test.before(async () => {
   ({ server, origin } = await serveFixtures());
   const extDir = stageExtension(path.resolve(__dirname, "..", "extension"));
   ({ context, extId } = await launch(extDir));
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await context.route(/^https:\/\/(www\.)?youtube\.com\/.*/, (route, req) => {
     const u = req.url();
     const fx = u.includes("/shorts/") ? "youtube-shorts.html" : u.includes("nodisc") ? "youtube-no-disclosure.html"
@@ -98,13 +99,20 @@ test("blog without author evidence or disclosure", async () => {
 });
 
 test("blog with article images: credentials found in one image, AI badge beside byline", async () => {
-  const r = await checkPage(`${origin}/blog-with-images.html`, "page-blog-images");
+  await target.goto(`${origin}/blog-with-images.html`);
+  const popup = await openPopupFor(context, extId, target);
+  await popup.click("#check-page"); await settle(popup);
+  await shoot(popup, "page-blog-images");
+  const r = await cards(popup, "#results-page");
   assert.equal(r[0].kind, "Attribution"); assert.match(r[0].title, /Pat Photographer/);
   assert.equal(r[1].kind, "Platform disclosure"); assert.match(r[1].title, /AI badge/); assert.match(r[1].detail, /produced with AI assistance/);
   assert.equal(r[2].kind, "Unknown"); assert.equal(r[2].status, "Nothing found");
   const signed = r.find(c => c.title.includes("Content Credentials embedded in an article image"));
   assert.ok(signed, "signed image card"); assert.equal(signed.status, "Credentials present, unverified"); assert.equal(signed.source, `${origin}/img/signed.jpg`);
   assert.equal(r.filter(c => c.kind === "Signed provenance").length, 1, "only the signed image gets a card; the tiny icon is skipped");
+  assert.match(await popup.textContent("#summary-page-text"), /Credentials present, unverified/);
+  assert.doesNotMatch(await popup.textContent("#summary-page-text"), /Signed image/, "presence-only hits are never called signed");
+  await popup.close();
 });
 
 test("cards carry Show on page for findings that exist on the page", async () => {
@@ -338,6 +346,10 @@ test("auto-run: the page check starts by itself when the popup opens on a checka
   assert.equal(badge, "AI");
   await popup.click("#copy-page");
   assert.match(await popup.textContent("#copy-page"), /Copied|Copy failed/);
+  const copied = await popup.evaluate(() => navigator.clipboard.readText());
+  assert.ok(copied.includes("Found\n- Byline found · Published byline: Jane Writer"), copied);
+  assert.ok(copied.includes("Absence of evidence"), copied);
+  assert.ok(copied.includes(`${origin}/blog-with-author.html`), "page URL is in the report");
   await shoot(popup, "popup-autorun-summary");
   await popup.close();
 });
