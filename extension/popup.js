@@ -58,7 +58,8 @@
       const scopeRow = f("scope-row");
       if (card.scope) f("scope").textContent = card.scope; else scopeRow.hidden = true;
       const actions = f("actions");
-      for (const action of card.actions || []) {
+      const allActions = [...(card.anchor ? [{ label: "Show on page", onClick: e => showOnPage(card.anchor, e.currentTarget) }] : []), ...(card.actions || [])];
+      for (const action of allActions) {
         const b = document.createElement("button");
         b.type = "button"; b.className = "btn btn-ghost btn-small"; b.textContent = action.label;
         b.addEventListener("click", action.onClick);
@@ -87,10 +88,10 @@
     return evidence({ kind: KIND.ATTRIBUTION, status: STATUS.MISSING, statusText: STATUS_LABEL.NOTHING_FOUND, title: "Authorship unknown",
       detail: detail || "No source evidence was available for who published this." });
   }
-  function disclosureCard({ line, sourceUrl, sourceLabel, scope, where, checkedNote }) {
+  function disclosureCard({ line, anchor, sourceUrl, sourceLabel, scope, where, checkedNote }) {
     if (line) {
       return { ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, statusText: STATUS_LABEL.DISCLOSURE_FOUND, title: `Explicit AI-use disclosure in ${where}`,
-        sourceUrl, sourceLabel, scope }), quote: line };
+        sourceUrl, sourceLabel, scope }), quote: line, anchor: anchor || null };
     }
     return evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, statusText: STATUS_LABEL.NOTHING_FOUND, title: `No explicit AI-use disclosure in ${where}`,
       detail: `${checkedNote || ""} ${notProof}`.trim(), sourceUrl, sourceLabel, scope });
@@ -127,6 +128,7 @@
         card.detail = `From the ${r.author.via}. This is ${r.author.weak}, so it does not identify who wrote the text.`;
       }
       card.actions = [{ label: "Why a byline isn't proof", onClick: () => showHelp(true, "#labels-help") }];
+      card.anchor = r.author.anchor || null;
       cards.push(card);
     } else {
       cards.push(authorshipUnknownCard(`No byline, author link, or article metadata was found in the ${r.scopeName}.`));
@@ -134,7 +136,7 @@
     if (r.aiBadge) {
       cards.push({ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, statusText: STATUS_LABEL.DISCLOSURE_FOUND, title: "Publisher AI badge next to the byline",
         detail: `A ${r.aiBadge.via}. The publisher marks this piece as involving AI but the badge does not say how much.`,
-        sourceUrl: pageUrl, sourceLabel: "This page", scope: `This ${r.scopeName}, as marked by the publisher` }), quote: r.aiBadge.text });
+        sourceUrl: pageUrl, sourceLabel: "This page", scope: `This ${r.scopeName}, as marked by the publisher` }), quote: r.aiBadge.text, anchor: r.aiBadge.anchor || null });
     }
     if (!r.disclosure && r.textLength < MIN_READABLE) {
       cards.push(evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: `Only ${r.textLength.toLocaleString()} characters of this page were readable`,
@@ -142,7 +144,7 @@
         sourceUrl: pageUrl, sourceLabel: "This page" }));
     } else {
       cards.push(disclosureCard({
-        line: r.disclosure, sourceUrl: pageUrl, sourceLabel: "This page", where: `the ${r.scopeName} text`,
+        line: r.disclosure, anchor: r.disclosureAnchor, sourceUrl: pageUrl, sourceLabel: "This page", where: `the ${r.scopeName} text`,
         scope: r.disclosure ? `The whole ${r.scopeName}, as stated by the publisher` : "",
         checkedNote: `Checked ${r.textLength.toLocaleString()} characters of visible ${r.scopeName} text for a labelled disclosure.`,
       }));
@@ -179,6 +181,7 @@
       title: "Content Credentials embedded in an article image",
       detail: `A C2PA manifest store was found (${r.how}). Validate the signature with Content Credentials Verify before relying on its claims.`,
       sourceUrl: r.url, sourceLabel: "Image file", scope: `This image only, not the ${scopeName} text` }),
+      anchor: { type: "image", url: r.url },
       actions: [{ label: "Open Content Credentials Verify", onClick: () => openTab(VERIFY_URL) }] }));
     if (!present.length) {
       const checked = results.length - unreadable.length;
@@ -210,13 +213,13 @@
           scope: isAI
             ? `The whole ${noun}. YouTube does not mark a segment, so the label applies to all of it.`
             : isDub ? "Audio tracks in some languages only. The original video is not covered by this entry." : `This ${noun}, as stated by YouTube.` }),
-          quote: e.description || "", actions: helpAction(e.helpUrl) };
+          quote: e.description || "", anchor: e.anchor || null, actions: helpAction(e.helpUrl) };
       });
     }
     if (r.legacyMarker) {
       return [{ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, statusText: STATUS_LABEL.LABEL_FOUND, title: "YouTube disclosure label is visible",
         detail: "Shown by YouTube in the video details.", sourceUrl: url, sourceLabel: `${noun[0].toUpperCase() + noun.slice(1)} on YouTube`,
-        scope: `The whole ${noun}. YouTube does not mark a segment, so the label applies to all of it.` }), quote: r.legacyMarker }];
+        scope: `The whole ${noun}. YouTube does not mark a segment, so the label applies to all of it.` }), quote: r.legacyMarker, anchor: r.legacyMarkerAnchor || null }];
     }
     if (!r.descriptionLoaded) {
       return [evidence({ kind: KIND.UNKNOWN, status: STATUS.UNAVAILABLE, title: `The ${noun}'s description has not loaded`,
@@ -285,6 +288,9 @@
     } catch { /* badge is cosmetic */ }
   }
 
+  // ---- Show on page ------------------------------------------------------------------
+  async function showOnPage() {}
+
   // ---- Social and video platforms -----------------------------------------------
   // Runs in the page: collects every text node and attribute that looks like a platform label,
   // with its ancestry, so real markup can be shared with the developer for tuning.
@@ -344,7 +350,7 @@
         detail: (sheet ? "" : `${r.platformName} applies this when the creator discloses AI use or when the file carried AI-generation metadata (C2PA/IPTC). Open the label to see which.`) + " Shown from the " + chip.via + ".",
         sourceUrl: url, sourceLabel: `${r.noun[0].toUpperCase() + r.noun.slice(1)} on ${r.platformName}`,
         scope: `This ${r.noun}${chip.scope === "page" ? " or another item visible on this page" : ""}` }),
-        quote: sheet ? sheet.quote : "" });
+        quote: sheet ? sheet.quote : "", anchor: chip.anchor || null });
     } else if (r.hasLabels) {
       cards.push({ ...evidence({ kind: KIND.UNKNOWN, status: STATUS.MISSING, statusText: STATUS_LABEL.NOTHING_FOUND, title: `No ${r.platformName} AI label in the current view`,
         detail: `${r.platformName} shows its label ${r.where}. None was found in the rendered page. ${notProof} If the label is visible and this still says missing, use “Copy page diagnostic” and share it so the reader can be tuned.`,
@@ -355,7 +361,7 @@
     }
     if (r.captionDisclosure) {
       cards.push({ ...evidence({ kind: KIND.PLATFORM, status: STATUS.FOUND, statusText: STATUS_LABEL.DISCLOSURE_FOUND, title: "Creator's disclosure in the caption",
-        sourceUrl: url, sourceLabel: `${r.noun[0].toUpperCase() + r.noun.slice(1)} on ${r.platformName}`, scope: `This ${r.noun}, as stated by the creator` }), quote: r.captionDisclosure });
+        sourceUrl: url, sourceLabel: `${r.noun[0].toUpperCase() + r.noun.slice(1)} on ${r.platformName}`, scope: `This ${r.noun}, as stated by the creator` }), quote: r.captionDisclosure, anchor: r.captionDisclosureAnchor || null });
     }
     return cards;
   }

@@ -42,6 +42,7 @@ async function checkPage(url, name) {
     detail: c.querySelector('[data-field="detail"]').textContent,
     source: c.querySelector('[data-field="source"] a')?.href || c.querySelector('[data-field="source"]').textContent,
     scope: c.querySelector('[data-field="scope"]').textContent,
+    actions: [...c.querySelectorAll('[data-field="actions"] button')].map(b => b.textContent),
   })));
   } finally { await popup.close(); }
 }
@@ -104,6 +105,16 @@ test("blog with article images: credentials found in one image, AI badge beside 
   const signed = r.find(c => c.title.includes("Content Credentials embedded in an article image"));
   assert.ok(signed, "signed image card"); assert.equal(signed.status, "Credentials present, unverified"); assert.equal(signed.source, `${origin}/img/signed.jpg`);
   assert.equal(r.filter(c => c.kind === "Signed provenance").length, 1, "only the signed image gets a card; the tiny icon is skipped");
+});
+
+test("cards carry Show on page for findings that exist on the page", async () => {
+  const r = await checkPage(`${origin}/blog-with-images.html`, "page-blog-images-anchors");
+  assert.ok(r[0].actions.includes("Show on page"), "byline card");
+  assert.ok(r[1].actions.includes("Show on page"), "AI badge card");
+  const signed = r.find(c => c.title.includes("Content Credentials embedded in an article image"));
+  assert.ok(signed.actions.includes("Show on page"), "image card");
+  const missing = r.find(c => c.title.startsWith("No explicit AI-use disclosure"));
+  assert.ok(!missing.actions.includes("Show on page"), "nothing to show for an absence");
 });
 
 test("blog with a generic staff byline and almost no readable text", async () => {

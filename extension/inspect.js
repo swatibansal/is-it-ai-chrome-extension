@@ -41,7 +41,7 @@
         const description = items[i + 1] && !LABEL.test(items[i + 1]) && items[i + 1].length > label.length ? items[i + 1] : "";
         const helpUrl = links.length ? links[Math.min(entries.length, links.length - 1)] : null;
         const type = youTubeEntryType(helpUrl, label, description);
-        entries.push({ label, description, helpUrl, type });
+        entries.push({ label, description, helpUrl, type, anchor: { type: "text", text: label } });
         i += description ? 2 : 1;
       }
     }
@@ -72,6 +72,7 @@
       sectionFound: sections.length > 0,
       entries: uniqueEntries,
       legacyMarker,
+      legacyMarkerAnchor: legacyMarker ? { type: "text", text: legacyMarker } : null,
       descriptionLoaded,
     };
   }
@@ -105,7 +106,7 @@
     const labels = [];
     if (def.chip) {
       const seen = new Set();
-      const push = (quote, via, scope) => { const k = quote.toLowerCase(); if (!seen.has(k) && labels.length < 6) { seen.add(k); labels.push({ quote: clip(quote, 240), via, scope }); } };
+      const push = (quote, via, scope) => { const k = quote.toLowerCase(); if (!seen.has(k) && labels.length < 6) { seen.add(k); labels.push({ quote: clip(quote, 240), via, scope, anchor: { type: "text", text: quote } }); } };
       const roots = [container, document.body];
       for (const root of roots) {
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -139,6 +140,7 @@
       account: handle ? { handle, displayName, profileUrl, via } : null,
       labels, hasLabels: platform.hasLabels, where: platform.where, note: platform.note,
       captionDisclosure: captionDisclosure ? clip(captionDisclosure, 300) : null,
+      captionDisclosureAnchor: captionDisclosure ? { type: "text", text: captionDisclosure } : null,
       loginWall,
       textLength: text(container).length,
     };
@@ -192,6 +194,8 @@
   // Generic bylines attribute the text to an organisation or role, not a person.
   const GENERIC = /^(?:by\s+)?(?:staff|team|editors?|editorial (?:team|staff|board)|newsroom|admin(?:istrator)?|contributors?|guest (?:author|writer|post)|anonymous|.*\b(?:staff|team|desk)\b)$/i;
   if (author && GENERIC.test(author.name)) author.weak = "a generic byline that names a role or organisation rather than a person";
+  // Anchors let the popup point back at the finding on the page. Plain data only; no element references.
+  if (author) author.anchor = { type: "text", text: author.name };
 
   // Some publishers mark AI-assisted articles with a small badge beside the byline (e.g. an "AI" chip).
   let aiBadge = null;
@@ -205,6 +209,8 @@
       if (/^AI(?:-assisted|-generated)?$/i.test(own) && el.children.length === 0 && el !== relAuthor) { aiBadge = { text: own, via: "badge next to the byline" }; break; }
     }
   }
+
+  if (aiBadge) aiBadge.anchor = { type: "text", text: aiBadge.text };
 
   const bodyText = text(scope);
   const disclosure = findDisclosure(bodyText);
@@ -225,6 +231,7 @@
     author,
     aiBadge,
     disclosure: disclosure ? clip(disclosure, 300) : null,
+    disclosureAnchor: disclosure ? { type: "text", text: disclosure } : null,
     textLength: bodyText.length,
     imageCandidates,
   };
