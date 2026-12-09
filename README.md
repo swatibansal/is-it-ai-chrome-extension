@@ -11,6 +11,10 @@ Every result is a card with:
 | Source | Where the evidence was read from, linked when it is an http(s) URL |
 | Applies to | The scope the evidence covers: this article, the whole video, this image file |
 
+## Demo video
+
+[`docs/demo/isitai-demo.webm`](docs/demo/isitai-demo.webm) (about 75 seconds, 2.5 MB) walks through every feature with the files the test suite uses: the How to use panel, a blog check with Copy summary and Show on page, article images, the live "Made with AI" Short, an Instagram reel fixture, a right-click passage check whose editor's note covers only the illustrations, right-click image checks (nothing embedded, then a broken container), the Link tab, and the c2pa-rs files `C.jpg`, `E-sig-CA.jpg` and `no_manifest.jpg` on the Image tab. Regenerate it with `npm run demo` (drives the real popup in Chromium; needs network for the Short).
+
 ## Install (unpacked)
 
 1. Open `chrome://extensions` and turn on **Developer mode**.
@@ -64,16 +68,22 @@ Everything above runs on your device. The only network request the extension its
 - Partial reads: when fewer than 400 characters of the article are readable (paywall, consent screen, app shell), the card says so instead of claiming nothing was found.
 - YouTube watch, Shorts and live pages: the uploader disclosure YouTube shows under **“How this was made”** in the description. Entries are identified by YouTube's help-link URL, so they are recognised in every language (“Made with AI”, “Hecho con IA”, …); the older visible “Altered or synthetic content” wording is still accepted. The section is read from the DOM even while the description is collapsed or, on Shorts, while the description panel is closed. Scope is the whole video. “Auto-dubbed” entries are reported separately and scoped to dubbed audio tracks only.
 - Browser, Web Store and local-file pages are reported as not checkable instead of failing silently.
+- Every finding that exists on the page carries a **Show on page** action (temporary outline, no page changes), and **Copy summary** writes a sectioned plain-text report with sources and scopes.
+
+**Selected passage (right-click)**
+- Select text in an article and choose **Check this passage with IsItAI**. The result shows the passage, the byline, publication and update dates (JSON-LD `datePublished`/`dateModified`, then `article:published_time` meta, then the first `<time datetime>`), the body disclosure, and disclosures found in footers, asides, footnotes and editor's notes.
+- Each disclosure keeps its stated scope: images only, translation only, audio only, summary only, the article's text, or the whole article. The passage card stays **Nothing found** unless a disclosure covers the text; it never guesses from the text itself.
 
 **Image**
 - Reads the file on your device and detects whether a C2PA manifest store (Content Credentials) is embedded in JPEG (APP11 JUMBF), PNG (`caBX`), WebP (`C2PA`) or HEIC/AVIF (`uuid` box).
-- When credentials are present, validates them locally with the official `@contentauth/c2pa-web` SDK (bundled into the popup): **Valid signature** (claims unaltered since signing), **Valid, trusted signer** (when a trust list is configured), or **Invalid** (tampered or broken), with the signer, signing time, claim generator, and the recorded `c2pa.actions` such as "Created, created by a generative AI model, with Adobe Firefly".
-- Distinguishes **no credentials embedded**, **present but the local verifier is not installed**, **malformed**, and **invalid**. A labelled hand-off to Content Credentials Verify remains as a second opinion. The extension never uploads the file.
+- When credentials are present, validates them locally with the official `@contentauth/c2pa-web` SDK (bundled into the popup): **Signature valid** (claims unaltered since signing), **Signer trusted** (when a trust list is configured), or **Invalid** (tampered or broken), with the signer, signing time, claim generator, and the recorded `c2pa.actions` such as "Created, created by a generative AI model, with Adobe Firefly".
+- Distinguishes **Nothing found** (no credentials embedded), **Credentials present, unverified** (the local verifier is not built), **malformed**, and **Invalid**. A labelled hand-off to Content Credentials Verify remains as a second opinion. The extension never uploads the file.
+- Right-click any image on a page and choose **Verify this image with IsItAI**: the page fetches the file with its own cookies and cache, and the same verification runs on it. Hosts that block the read give **Could not check** with a pointer to the Image tab. When nothing is embedded and the image has a web address, **Search with Google Lens** and **Search with TinEye** open those sites with the address, only on click.
 
 **Social and video platforms (beta)**
 - Instagram, Facebook, Threads, TikTok, Pinterest and LinkedIn pages are recognised and read for the platform's own AI label: Meta's **“AI info”** (and its explanation sheet when open), TikTok's **“AI-generated” / “Creator labeled as AI-generated”**, Pinterest's **“AI modified”**, LinkedIn's **“Cr”** Content Credentials icon. The posting account is reported as the attribution, with a profile link, and an explicit disclosure in the caption is quoted. X and Vimeo are recognised too, with a card saying they have no label system.
 - These labels only exist for signed-in users, so a login wall is reported as “Could not check”, not as “nothing found”.
-- The label wording comes from public documentation rather than from verified live markup. When a label is visible but the card says “Not found”, click **Copy page diagnostic** and share the clipboard text; it lists the matching text nodes and their DOM paths so the reader can be tuned.
+- The label wording comes from public documentation rather than from verified live markup. When a label is visible but the card says “Nothing found”, click **Copy page diagnostic** and share the clipboard text; it lists the matching text nodes and their DOM paths so the reader can be tuned.
 
 **Link**
 - Accepts YouTube watch, Shorts, live, embed and youtu.be links. With the optional `https://www.youtube.com/*` permission (requested on first use) it fetches the video's public watch page and parses the "How this was made" section out of YouTube's embedded page data, keyed by help-link id so it works in any language. Consent walls and unavailable videos are reported as "Could not check" with an open-in-tab button.
@@ -101,6 +111,7 @@ npm test               # unit tests, then end-to-end tests in Chromium
 npm run test:e2e:headed  # watch the popup being driven
 npm run test:live      # opt-in canary against the live Short, the Link tab and c2pa-rs fixtures; refreshes docs/screenshots/
 npm run icons          # regenerate extension/icons/*.png
+npm run demo           # re-record docs/demo/isitai-demo.webm through the real popup
 npm run zip            # builds the verifier first (fails if the bundle is missing), then packages extension/
 ```
 
@@ -110,7 +121,7 @@ Layout:
 extension/        the unpacked extension (manifest, background.js, popup.html/css/js, lib.js, inspect.js, pending.js, highlight.js, passage*.js, image-page.js, verifier/ source, vendor/ build output, icons/)
 tests/            node:test unit tests, Playwright e2e tests, live canary, HTML and binary fixtures, screenshots
 docs/             Web Store listing draft; PRIVACY.md at the root
-tools/            make_icons.py (dependency-free PNG generator)
+tools/            make_icons.py (dependency-free PNG generator), build-c2pa.mjs (verifier bundle), record-demo.js (demo video)
 ```
 
 `lib.js` holds the pure logic (disclosure matching, YouTube URL parsing, C2PA container detection, URL sanitising) and is shared by the popup, the injected `inspect.js`, and the unit tests.

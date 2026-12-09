@@ -7,7 +7,7 @@ Local-first Chrome Manifest V3 extension that shows where evidence of AI use com
 - `extension/` is the unpacked extension. `lib.js` holds pure logic shared with tests; `inspect.js` is injected after `lib.js` into the active tab and must stay self-contained apart from `self.ContentEvidence`; `popup.js` only wires UI and maps results to evidence cards.
 - `background.js` registers the right-click entries (Check this passage, Verify this image) and stores a `pendingRequest` in `chrome.storage.session`; `pending.js` is the handler registry (`self.IsItAI.registerPending(kind, handler)`); handlers receive `(request, tab, ui)` and return cards. `popup.js` consumes the request on open and otherwise auto-runs.
 - `tests/unit.test.js` covers `lib.js`. `tests/e2e.test.js` drives the real popup in Chromium through `tests/harness.js`. Fixtures live in `tests/fixtures/`; screenshots are the Chrome test record.
-- `tools/make_icons.py` regenerates icons. `build.py` and `content-evidence/` are the superseded first prototype and can be deleted.
+- `tools/make_icons.py` regenerates icons; `tools/record-demo.js` (`npm run demo`) re-records `docs/demo/isitai-demo.webm` through the real popup and should be rerun when the UI changes. `build.py` and `content-evidence/` are the superseded first prototype and can be deleted.
 
 ## UX conventions
 

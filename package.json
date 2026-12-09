@@ -13,7 +13,8 @@
     "prezip": "npm run build:c2pa",
     "zip": "cd extension && zip -r ../is-it-ai-$npm_package_version.zip . -x '.*' && cd ..",
     "test:live": "LIVE=1 node --test tests/live.test.js",
-    "build:c2pa": "node tools/build-c2pa.mjs"
+    "build:c2pa": "node tools/build-c2pa.mjs",
+    "demo": "node tools/record-demo.js"
   },
   "description": "IsItAI: Chrome MV3 extension that shows the evidence behind AI-made content and what it applies to.",
   "devDependencies": {
