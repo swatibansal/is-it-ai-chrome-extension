@@ -412,9 +412,59 @@
     return "The page could not be checked" + (m ? ` (${m}).` : ".") + " Reload the page and try again.";
   }
 
+  // ---- Passage workflow helpers --------------------------------------------------------
+  // A disclosure's own wording says what it covers. Checked in order: the narrow scopes first,
+  // then "text", then "whole" when the line names nothing in particular.
+  const SCOPE_RULES = [
+    ["images", /\b(?:illustrations?|images?|photos?|photographs?|artwork|graphics?|cover|header image|thumbnails?)\b/i],
+    ["translation", /\btranslat/i],
+    ["audio", /\b(?:audio|narration|narrated|voice|voice-?over|podcast)\b/i],
+    ["summary", /\b(?:summary|summaries|key takeaways|tl;?dr)\b/i],
+    ["text", /\b(?:article|post|story|text|piece|written|drafted|essay|report)\b/i],
+  ];
+  /** What a disclosure line says it covers: images, translation, audio, summary, text, or whole. */
+  function disclosureScope(line) {
+    const s = String(line || "");
+    for (const [scope, re] of SCOPE_RULES) if (re.test(s)) return scope;
+    return "whole";
+  }
+  const SCOPE_TEXT = Object.freeze({
+    images: "Images in this article only", translation: "The translation only", audio: "The audio version only",
+    summary: "The summary only", text: "This article's text", whole: "This article",
+  });
+  /** Card wording for a scope from disclosureScope. */
+  function scopeText(scope) { return SCOPE_TEXT[scope] || SCOPE_TEXT.whole; }
+  /** True when a disclosure with this scope applies to the article's text (and so to a passage of it). */
+  function scopeCoversText(scope) { return scope === "text" || scope === "whole"; }
+
+  /** ISO date (YYYY-MM-DD) from any parseable date string, else null. */
+  function normaliseDate(value) {
+    if (!value || typeof value !== "string") return null;
+    const s = value.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    const t = Date.parse(s);
+    if (Number.isNaN(t)) return null;
+    const d = new Date(t);
+    // With an explicit zone the instant is known, so read it in UTC; otherwise the string was a
+    // local calendar date and UTC could land on the day before or after.
+    const zoned = /(?:Z|[+-]\d{2}:?\d{2}|\b(?:UTC|GMT)\b)\s*$/i.test(s);
+    const pad = n => String(n).padStart(2, "0");
+    return zoned
+      ? d.toISOString().slice(0, 10)
+      : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+  /** "Published X, updated Y" from normalised dates; the updated part is dropped when absent or equal. */
+  function describeDates({ published, modified } = {}) {
+    if (published && modified && modified !== published) return `Published ${published}, updated ${modified}`;
+    if (published) return `Published ${published}`;
+    if (modified) return `Updated ${modified}`;
+    return null;
+  }
+
   return {
     KIND, STATUS, STATUS_LABEL, MAX_LINE, MENU_PASSAGE, MENU_IMAGE, pendingRequestFromMenuClick, isPendingActionable,
     findDisclosure, safeHttpUrl, parseYouTubeUrl, isSingleUrl, isRestrictedUrl, youTubeEntryType, parseYouTubeWatchHtml,
     detectC2PA, sniffFormat, describeSourceType, detectPlatform, platformById, PLATFORMS, evidence, explainPageError,
+    disclosureScope, scopeText, scopeCoversText, normaliseDate, describeDates,
   };
 });

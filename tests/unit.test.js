@@ -152,3 +152,29 @@ test("isPendingActionable requires the same tab and a fresh timestamp", () => {
   assert.equal(lib.isPendingActionable(req, 7, 9_000), false, "clock went backwards");
   assert.equal(lib.isPendingActionable(null, 7, 20_000), false);
 });
+
+test("disclosureScope classifies what a disclosure covers", () => {
+  assert.equal(lib.disclosureScope("Editor's note: Illustrations for this article were generated with Midjourney."), "images");
+  assert.equal(lib.disclosureScope("This article was translated with AI."), "translation");
+  assert.equal(lib.disclosureScope("The audio version of this story was produced with ElevenLabs."), "audio");
+  assert.equal(lib.disclosureScope("AI disclosure: the key takeaways summary was generated with AI."), "summary");
+  assert.equal(lib.disclosureScope("This article was drafted with AI and edited by a human."), "text");
+  assert.equal(lib.disclosureScope("AI disclosure: ChatGPT was used."), "whole");
+  assert.equal(lib.scopeText("images"), "Images in this article only");
+  assert.equal(lib.scopeText("text"), "This article's text");
+  assert.equal(lib.scopeText("whole"), "This article");
+  assert.equal(lib.scopeCoversText("images"), false);
+  assert.equal(lib.scopeCoversText("text"), true);
+  assert.equal(lib.scopeCoversText("whole"), true);
+});
+
+test("normaliseDate and describeDates", () => {
+  assert.equal(lib.normaliseDate("2025-03-04T10:20:00Z"), "2025-03-04");
+  assert.equal(lib.normaliseDate("March 4, 2025"), "2025-03-04");
+  assert.equal(lib.normaliseDate("not a date"), null);
+  assert.equal(lib.normaliseDate(""), null);
+  assert.equal(lib.describeDates({ published: "2025-03-04", modified: "2025-03-09" }), "Published 2025-03-04, updated 2025-03-09");
+  assert.equal(lib.describeDates({ published: "2025-03-04", modified: "2025-03-04" }), "Published 2025-03-04");
+  assert.equal(lib.describeDates({ published: null, modified: "2025-03-09" }), "Updated 2025-03-09");
+  assert.equal(lib.describeDates({}), null);
+});
